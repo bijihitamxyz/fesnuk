@@ -1,0 +1,136 @@
+import { sqliteTable, integer, text, real } from "drizzle-orm/sqlite-core";
+
+export const ACCOUNT_LANGUAGES = ["id", "en"] as const;
+export type AccountLanguage = (typeof ACCOUNT_LANGUAGES)[number];
+
+export const ACCOUNT_STATUSES = [
+  "IDLE",
+  "RUNNING",
+  "STOPPED",
+  "CHECKPOINT",
+  "ERROR",
+] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+
+export const LLM_PROVIDERS = [
+  "deepseek",
+  "gemini",
+  "openai",
+  "openrouter",
+  "groq",
+  "custom",
+] as const;
+export type LlmProvider = (typeof LLM_PROVIDERS)[number];
+
+export const FALLBACK_ACTIONS = [
+  "use_fallback_provider",
+  "like_only",
+  "skip",
+] as const;
+export type FallbackAction = (typeof FALLBACK_ACTIONS)[number];
+
+export const INTERACTION_ACTIONS = [
+  "LIKE",
+  "LIKE_AND_COMMENT",
+  "SKIPPED",
+] as const;
+export type InteractionAction = (typeof INTERACTION_ACTIONS)[number];
+
+export const LOG_LEVELS = ["INFO", "WARN", "ERROR", "CHECKPOINT"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export const accounts = sqliteTable("accounts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().default("Akun Facebook Personal"),
+  cookiesEncrypted: text("cookies_encrypted"),
+  proxyUrl: text("proxy_url"),
+  fbLanguage: text("fb_language", { enum: ACCOUNT_LANGUAGES })
+    .notNull()
+    .default("id"),
+  status: text("status", { enum: ACCOUNT_STATUSES })
+    .notNull()
+    .default("STOPPED"),
+  lastError: text("last_error"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const settings = sqliteTable("settings", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  isEnabled: integer("is_enabled", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  maxLikesPerDay: integer("max_likes_per_day").notNull().default(25),
+  maxCommentsPerDay: integer("max_comments_per_day").notNull().default(8),
+  commentProbability: integer("comment_probability").notNull().default(30),
+  activeStartHour: integer("active_start_hour").notNull().default(7),
+  activeEndHour: integer("active_end_hour").notNull().default(22),
+  minDelaySec: integer("min_delay_sec").notNull().default(25),
+  maxDelaySec: integer("max_delay_sec").notNull().default(75),
+  blacklistKeywords: text("blacklist_keywords")
+    .notNull()
+    .default(
+      JSON.stringify([
+        "berita duka",
+        "innalillahi",
+        "turut berduka",
+        "meninggal dunia",
+        "rip",
+        "open bo",
+        "slot gacor",
+        "judi",
+        "pinjol",
+        "politik",
+        "kampanye",
+      ])
+    ),
+  telegramBotToken: text("telegram_bot_token"),
+  telegramChatId: text("telegram_chat_id"),
+});
+
+export const llmConfigs = sqliteTable("llm_configs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  provider: text("provider", { enum: LLM_PROVIDERS })
+    .notNull()
+    .default("deepseek"),
+  model: text("model").notNull().default("deepseek-chat"),
+  baseUrl: text("base_url"),
+  apiKeyEncrypted: text("api_key_encrypted"),
+  systemPrompt: text("system_prompt")
+    .notNull()
+    .default(
+      "Kamu adalah teman Facebook pribadi yang ramah, santai, dan natural dalam Bahasa Indonesia sehari-hari. Buat satu komentar singkat (1 kalimat, maksimal 18 kata) yang relevan dengan isi postingan teman. Jangan terdengar seperti bot atau AI, jangan gunakan hashtag, jangan gunakan tanda kutip pembuka/penutup, dan jangan berlebihan."
+    ),
+  temperature: real("temperature").notNull().default(0.7),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(false),
+  isFallback: integer("is_fallback", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  fallbackAction: text("fallback_action", { enum: FALLBACK_ACTIONS })
+    .notNull()
+    .default("like_only"),
+});
+
+export const interactedPosts = sqliteTable("interacted_posts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  postUrl: text("post_url").notNull().unique(),
+  postSnippet: text("post_snippet"),
+  action: text("action", { enum: INTERACTION_ACTIONS }).notNull(),
+  commentText: text("comment_text"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const activityLogs = sqliteTable("activity_logs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  level: text("level", { enum: LOG_LEVELS }).notNull().default("INFO"),
+  message: text("message").notNull(),
+  postUrl: text("post_url"),
+  screenshotPath: text("screenshot_path"),
+  createdAt: text("created_at").notNull(),
+});
+
+export type AccountRow = typeof accounts.$inferSelect;
+export type NewAccountRow = typeof accounts.$inferInsert;
+export type SettingsRow = typeof settings.$inferSelect;
+export type LlmConfigRow = typeof llmConfigs.$inferSelect;
+export type InteractedPostRow = typeof interactedPosts.$inferSelect;
+export type ActivityLogRow = typeof activityLogs.$inferSelect;

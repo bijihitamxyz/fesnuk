@@ -1,0 +1,260 @@
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { eq } from "drizzle-orm";
+import * as schema from "./schema";
+
+const DEFAULT_SYSTEM_PROMPT =
+  "Kamu adalah teman Facebook pribadi yang ramah, santai, dan natural dalam Bahasa Indonesia sehari-hari. Buat satu komentar singkat (1 kalimat, maksimal 18 kata) yang relevan dengan isi postingan teman. Jangan terdengar seperti bot atau AI, jangan gunakan hashtag, jangan gunakan tanda kutip pembuka/penutup, dan jangan berlebihan.";
+
+const DEFAULT_BLACKLIST = JSON.stringify([
+  "berita duka",
+  "innalillahi",
+  "turut berduka",
+  "meninggal dunia",
+  "rip",
+  "open bo",
+  "slot gacor",
+  "judi",
+  "pinjol",
+  "politik",
+  "kampanye",
+]);
+
+function resolveDbPath(): string {
+  const rawUrl = (process.env.DATABASE_URL || "./data/app.db").trim();
+  const normalized = rawUrl.startsWith("file:") ? rawUrl.slice(5) : rawUrl;
+  return path.isAbsolute(normalized)
+    ? normalized
+    : path.resolve(process.cwd(), normalized);
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __fesnukSqlite: Database.Database | undefined;
+  // eslint-disable-next-line no-var
+  var __fesnukDb: BetterSQLite3Database<typeof schema> | undefined;
+  // eslint-disable-next-line no-var
+  var __fesnukBootstrapped: boolean | undefined;
+}
+
+function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
+  sqlite.pragma("journal_mode = WAL");
+  sqlite.pragma("busy_timeout = 5000");
+  sqlite.pragma("synchronous = NORMAL");
+  sqlite.pragma("foreign_keys = ON");
+
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      name TEXT NOT NULL DEFAULT 'Akun Facebook Personal',
+      cookies_encrypted TEXT,
+      proxy_url TEXT,
+      fb_language TEXT NOT NULL DEFAULT 'id',
+      status TEXT NOT NULL DEFAULT 'STOPPED',
+      last_error TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      is_enabled INTEGER NOT NULL DEFAULT 0,
+      max_likes_per_day INTEGER NOT NULL DEFAULT 25,
+      max_comments_per_day INTEGER NOT NULL DEFAULT 8,
+      comment_probability INTEGER NOT NULL DEFAULT 30,
+      active_start_hour INTEGER NOT NULL DEFAULT 7,
+      active_end_hour INTEGER NOT NULL DEFAULT 22,
+      min_delay_sec INTEGER NOT NULL DEFAULT 25,
+      max_delay_sec INTEGER NOT NULL DEFAULT 75,
+      blacklist_keywords TEXT NOT NULL DEFAULT '[]',
+      telegram_bot_token TEXT,
+      telegram_chat_id TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS llm_configs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'deepseek',
+      model TEXT NOT NULL DEFAULT 'deepseek-chat',
+      base_url TEXT,
+      api_key_encrypted TEXT,
+      system_prompt TEXT NOT NULL,
+      temperature REAL NOT NULL DEFAULT 0.7,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      is_fallback INTEGER NOT NULL DEFAULT 0,
+      fallback_action TEXT NOT NULL DEFAULT 'like_only'
+    );
+
+    CREATE TABLE IF NOT EXISTS interacted_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      post_url TEXT NOT NULL UNIQUE,
+      post_snippet TEXT,
+      action TEXT NOT NULL,
+      comment_text TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_interacted_posts_created_at
+      ON interacted_posts(created_at);
+
+    CREATE TABLE IF NOT EXISTS activity_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      level TEXT NOT NULL DEFAULT 'INFO',
+      message TEXT NOT NULL,
+      post_url TEXT,
+      screenshot_path TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at
+      ON activity_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_activity_logs_level
+      ON activity_logs(level);
+  `);
+
+  const now = new Date().toISOString();
+
+  const accountCount = sqlite
+    .prepare("SELECT COUNT(*) as count FROM accounts")
+    .get() as { count: number };
+  if (accountCount.count === 0) {
+    sqlite
+      .prepare(
+        `INSERT INTO accounts (name, fb_language, status, updated_at)
+         VALUES (?, 'id', 'STOPPED', ?)`
+      )
+      .run("Akun Facebook Personal", now);
+  }
+
+  const settingsCount = sqlite
+    .prepare("SELECT COUNT(*) as count FROM settings")
+    .get() as { count: number };
+  if (settingsCount.count === 0) {
+    sqlite
+      .prepare(
+        `INSERT INTO settings (
+          is_enabled, max_likes_per_day, max_comments_per_day,
+          comment_probability, active_start_hour, active_end_hour,
+          min_delay_sec, max_delay_sec, blacklist_keywords
+        ) VALUES (0, 25, 8, 30, 7, 22, 25, 75, ?)`
+      )
+      .run(DEFAULT_BLACKLIST);
+  }
+
+  const llmCount = sqlite
+    .prepare("SELECT COUNT(*) as count FROM llm_configs")
+    .get() as { count: number };
+  if (llmCount.count === 0) {
+    sqlite
+      .prepare(
+        `INSERT INTO llm_configs (
+          provider, model, base_url, system_prompt, temperature,
+          is_active, is_fallback, fallback_action
+        ) VALUES ('deepseek', 'deepseek-chat', 'https://api.deepseek.com/v1', ?, 0.7, 1, 0, 'like_only')`
+      )
+      .run(DEFAULT_SYSTEM_PROMPT);
+
+    sqlite
+      .prepare(
+        `INSERT INTO llm_configs (
+          provider, model, base_url, system_prompt, temperature,
+          is_active, is_fallback, fallback_action
+        ) VALUES ('gemini', 'gemini-2.0-flash', NULL, ?, 0.7, 0, 1, 'like_only')`
+      )
+      .run(DEFAULT_SYSTEM_PROMPT);
+  }
+}
+
+export function getSqlite(): Database.Database {
+  if (!globalThis.__fesnukSqlite) {
+    const dbPath = resolveDbPath();
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    globalThis.__fesnukSqlite = new Database(dbPath);
+  }
+  if (!globalThis.__fesnukBootstrapped) {
+    bootstrapSchemaAndDefaults(globalThis.__fesnukSqlite);
+    globalThis.__fesnukBootstrapped = true;
+  }
+  return globalThis.__fesnukSqlite;
+}
+
+export function getDb(): BetterSQLite3Database<typeof schema> {
+  if (!globalThis.__fesnukDb) {
+    globalThis.__fesnukDb = drizzle(getSqlite(), { schema });
+  }
+  return globalThis.__fesnukDb;
+}
+
+export const db = new Proxy({} as BetterSQLite3Database<typeof schema>, {
+  get(_target, prop, receiver) {
+    const instance = getDb();
+    const value = Reflect.get(instance, prop, receiver);
+    return typeof value === "function" ? value.bind(instance) : value;
+  },
+});
+
+export function getPrimaryAccount(): schema.AccountRow {
+  const database = getDb();
+  const existing = database.select().from(schema.accounts).limit(1).get();
+  if (existing) return existing;
+
+  const now = new Date().toISOString();
+  database
+    .insert(schema.accounts)
+    .values({
+      name: "Akun Facebook Personal",
+      fbLanguage: "id",
+      status: "STOPPED",
+      updatedAt: now,
+    })
+    .run();
+  return database.select().from(schema.accounts).limit(1).get()!;
+}
+
+export function getAppSettings(): schema.SettingsRow {
+  const database = getDb();
+  const existing = database.select().from(schema.settings).limit(1).get();
+  if (existing) return existing;
+
+  database
+    .insert(schema.settings)
+    .values({
+      isEnabled: false,
+      maxLikesPerDay: 25,
+      maxCommentsPerDay: 8,
+      commentProbability: 30,
+      activeStartHour: 7,
+      activeEndHour: 22,
+      minDelaySec: 25,
+      maxDelaySec: 75,
+      blacklistKeywords: DEFAULT_BLACKLIST,
+    })
+    .run();
+  return database.select().from(schema.settings).limit(1).get()!;
+}
+
+export function appendActivityLog(params: {
+  level?: schema.LogLevel;
+  message: string;
+  postUrl?: string | null;
+  screenshotPath?: string | null;
+}): schema.ActivityLogRow {
+  const database = getDb();
+  const createdAt = new Date().toISOString();
+  const result = database
+    .insert(schema.activityLogs)
+    .values({
+      level: params.level ?? "INFO",
+      message: params.message,
+      postUrl: params.postUrl ?? null,
+      screenshotPath: params.screenshotPath ?? null,
+      createdAt,
+    })
+    .run();
+
+  return database
+    .select()
+    .from(schema.activityLogs)
+    .where(eq(schema.activityLogs.id, Number(result.lastInsertRowid)))
+    .get()!;
+}

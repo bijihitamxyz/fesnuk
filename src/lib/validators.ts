@@ -1,0 +1,247 @@
+import { z } from "zod";
+import {
+  ACCOUNT_LANGUAGES,
+  FALLBACK_ACTIONS,
+  LLM_PROVIDERS,
+  LOG_LEVELS,
+} from "@/db/schema";
+
+export const loginSchema = z.object({
+  password: z.string().min(1, "Password wajib diisi."),
+});
+
+export const workerControlSchema = z.object({
+  action: z.enum(["start", "stop"]),
+});
+
+export const accountUpdateSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama profil akun wajib diisi.")
+    .max(100, "Nama profil maksimal 100 karakter.")
+    .default("Akun Facebook Personal"),
+  cookiesJson: z.string().optional().default(""),
+  clearCookies: z.boolean().optional().default(false),
+  proxyUrl: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val ? val : null))
+    .refine(
+      (val) => {
+        if (!val) return true;
+        try {
+          const parsed = new URL(val);
+          return ["http:", "https:", "socks5:", "socks4:"].includes(
+            parsed.protocol
+          );
+        } catch {
+          return false;
+        }
+      },
+      {
+        message:
+          "Format Proxy URL tidak valid. Gunakan contoh: http://user:pass@host:port atau socks5://host:port",
+      }
+    ),
+  fbLanguage: z.enum(ACCOUNT_LANGUAGES),
+});
+
+export const rulesUpdateSchema = z
+  .object({
+    maxLikesPerDay: z.coerce
+      .number()
+      .int()
+      .min(0, "Minimal 0 like per hari.")
+      .max(500, "Maksimal 500 like per hari."),
+    maxCommentsPerDay: z.coerce
+      .number()
+      .int()
+      .min(0, "Minimal 0 komentar per hari.")
+      .max(200, "Maksimal 200 komentar per hari."),
+    commentProbability: z.coerce
+      .number()
+      .int()
+      .min(0, "Persentase minimal 0%.")
+      .max(100, "Persentase maksimal 100%."),
+    activeStartHour: z.coerce
+      .number()
+      .int()
+      .min(0, "Jam mulai minimal 0.")
+      .max(23, "Jam mulai maksimal 23."),
+    activeEndHour: z.coerce
+      .number()
+      .int()
+      .min(0, "Jam selesai minimal 0.")
+      .max(23, "Jam selesai maksimal 23."),
+    minDelaySec: z.coerce
+      .number()
+      .int()
+      .min(5, "Jeda minimum paling sedikit 5 detik.")
+      .max(3600, "Jeda minimum maksimal 3600 detik."),
+    maxDelaySec: z.coerce
+      .number()
+      .int()
+      .min(5, "Jeda maksimum paling sedikit 5 detik.")
+      .max(7200, "Jeda maksimum maksimal 7200 detik."),
+    blacklistKeywords: z
+      .array(z.string().trim().min(1))
+      .max(300, "Maksimal 300 kata kunci blacklist."),
+    telegramBotToken: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .transform((v) => (v ? v : null)),
+    clearTelegramBotToken: z.boolean().optional().default(false),
+    telegramChatId: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .transform((v) => (v ? v : null)),
+  })
+  .refine((data) => data.maxDelaySec >= data.minDelaySec, {
+    message: "Jeda maksimum harus lebih besar atau sama dengan jeda minimum.",
+    path: ["maxDelaySec"],
+  });
+
+const singleLlmProviderItemSchema = z.object({
+  id: z.number().int().positive().optional(),
+  provider: z.enum(LLM_PROVIDERS),
+  model: z.string().trim().min(1, "Nama model wajib diisi.").max(140),
+  baseUrl: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v : null))
+    .refine(
+      (val) => {
+        if (!val) return true;
+        try {
+          const u = new URL(val);
+          return u.protocol === "http:" || u.protocol === "https:";
+        } catch {
+          return false;
+        }
+      },
+      { message: "Base URL harus diawali http:// atau https://" }
+    ),
+  apiKey: z.string().optional().nullable(),
+  clearApiKey: z.boolean().optional().default(false),
+  systemPrompt: z
+    .string()
+    .trim()
+    .min(10, "System prompt minimal 10 karakter.")
+    .max(4000, "System prompt maksimal 4000 karakter."),
+  temperature: z.coerce.number().min(0).max(2),
+});
+
+export const llmSettingsSaveSchema = z.object({
+  primary: singleLlmProviderItemSchema.extend({
+    fallbackAction: z.enum(FALLBACK_ACTIONS),
+  }),
+  fallback: singleLlmProviderItemSchema.optional(),
+});
+
+export const llmTestConnectionSchema = z.object({
+  configId: z.number().int().positive().optional(),
+  role: z.enum(["primary", "fallback"]).optional().default("primary"),
+  provider: z.enum(LLM_PROVIDERS),
+  model: z.string().trim().min(1, "Nama model wajib diisi.").max(140),
+  baseUrl: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v : null)),
+  apiKey: z.string().optional().nullable(),
+  systemPrompt: z
+    .string()
+    .trim()
+    .min(5, "System prompt wajib diisi.")
+    .max(4000),
+  temperature: z.coerce.number().min(0).max(2).default(0.7),
+});
+
+export const logsQuerySchema = z.object({
+  level: z.enum(["ALL", ...LOG_LEVELS]).default("ALL"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const loginSessionStartSchema = z.object({
+  proxyUrl: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val ? val : null))
+    .refine(
+      (val) => {
+        if (!val) return true;
+        try {
+          const parsed = new URL(val);
+          return ["http:", "https:", "socks5:", "socks4:"].includes(
+            parsed.protocol
+          );
+        } catch {
+          return false;
+        }
+      },
+      {
+        message:
+          "Format Proxy URL tidak valid. Gunakan contoh: http://user:pass@host:port atau socks5://host:port",
+      }
+    ),
+  fbLanguage: z
+    .preprocess(
+      (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
+      z.enum(ACCOUNT_LANGUAGES)
+    )
+    .optional(),
+});
+
+const rawLoginActionUnion = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("click"),
+    xRatio: z.coerce.number().min(0).max(1),
+    yRatio: z.coerce.number().min(0).max(1),
+  }),
+  z.object({
+    type: z.literal("type"),
+    text: z
+      .string()
+      .min(1, "Teks ketikan tidak boleh kosong.")
+      .max(500, "Teks ketikan maksimal 500 karakter."),
+  }),
+  z.object({
+    type: z.literal("key"),
+    key: z.enum(["Enter", "Backspace", "Tab", "Escape"]),
+  }),
+  z.object({
+    type: z.literal("scroll"),
+    deltaY: z.coerce.number().min(-2500).max(2500),
+  }),
+  z.object({
+    type: z.literal("reload"),
+  }),
+  z.object({
+    type: z.literal("force_save"),
+  }),
+]);
+
+export const loginSessionActionSchema = z.preprocess((raw) => {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (!obj.type && typeof obj.action === "string") {
+      return { ...obj, type: obj.action };
+    }
+  }
+  return raw;
+}, rawLoginActionUnion);
+
+export type LoginSessionActionInput = z.infer<typeof rawLoginActionUnion>;

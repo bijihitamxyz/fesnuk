@@ -1,0 +1,576 @@
+import "dotenv/config";
+import cron from "node-cron";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { eq } from "drizzle-orm";
+import {
+  appendActivityLog,
+  getAppSettings,
+  getDb,
+  getPrimaryAccount,
+} from "@/db";
+import { accounts, interactedPosts, settings } from "@/db/schema";
+import { parseAndNormalizeFacebookCookies } from "@/lib/cookies";
+import { decryptSecret } from "@/lib/crypto";
+import { generateComment } from "@/lib/llm";
+import {
+  getDailyStatsSummary,
+  isWithinActiveHours,
+  parseBlacklistKeywords,
+} from "@/lib/quota";
+import { sendTelegramAlert } from "@/lib/telegram";
+import {
+  captureWorkerScreenshot,
+  detectCheckpointOrRestriction,
+  extractVisibleFeedPosts,
+  parsePlaywrightProxy,
+  performHumanCommentOnArticle,
+  performLikeOnArticle,
+  randomInt,
+  scrollFeedNaturally,
+  sleep,
+} from "./facebook";
+
+const MAX_ACTIONS_PER_CYCLE = 4;
+const MAX_SCROLL_ROUNDS_PER_CYCLE = 7;
+
+let isCycleActive = false;
+let shuttingDown = false;
+let activeBrowser: Browser | null = null;
+let lastKnownEnabled = false;
+
+function updateAccountStatus(
+  status: "IDLE" | "RUNNING" | "STOPPED" | "CHECKPOINT" | "ERROR",
+  lastError: string | null = null
+): void {
+  const db = getDb();
+  const account = getPrimaryAccount();
+  db.update(accounts)
+    .set({
+      status,
+      lastError,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(accounts.id, account.id))
+    .run();
+}
+
+async function interruptibleDelay(totalSec: number): Promise<boolean> {
+  const endAt = Date.now() + totalSec * 1000;
+  while (Date.now() < endAt) {
+    if (shuttingDown || !getAppSettings().isEnabled) {
+      return false;
+    }
+    await sleep(1000);
+  }
+  return !shuttingDown && getAppSettings().isEnabled;
+}
+
+async function triggerCheckpointEmergencyStop(
+  page: Page,
+  reason: string
+): Promise<void> {
+  const db = getDb();
+  const appSettings = getAppSettings();
+  const account = getPrimaryAccount();
+  const screenshotPath = await captureWorkerScreenshot(page, "checkpoint");
+
+  // Disable worker immediately without retry
+  db.update(settings)
+    .set({ isEnabled: false })
+    .where(eq(settings.id, appSettings.id))
+    .run();
+
+  db.update(accounts)
+    .set({
+      status: "CHECKPOINT",
+      lastError: reason,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(accounts.id, account.id))
+    .run();
+
+  appendActivityLog({
+    level: "CHECKPOINT",
+    message: `WORKER DIHENTIKAN SEKETIKA: ${reason}`,
+    screenshotPath,
+  });
+
+  await sendTelegramAlert(
+    `🚨 [CHECKPOINT / KEAMANAN AKUN]\nAkun: ${account.name}\nAlasan: ${reason}\nStatus: Worker dihentikan otomatis tanpa retry. Silakan periksa dashboard.`
+  );
+}
+
+function recordPostInteraction(params: {
+  postUrl: string;
+  postSnippet: string;
+  action: "LIKE" | "LIKE_AND_COMMENT" | "SKIPPED";
+  commentText?: string | null;
+}): void {
+  const db = getDb();
+  db.insert(interactedPosts)
+    .values({
+      postUrl: params.postUrl,
+      postSnippet: params.postSnippet.slice(0, 240) || null,
+      action: params.action,
+      commentText: params.commentText ?? null,
+      createdAt: new Date().toISOString(),
+    })
+    .onConflictDoNothing()
+    .run();
+}
+
+function hasAlreadyInteracted(postUrl: string): boolean {
+  const db = getDb();
+  const existing = db
+    .select({ id: interactedPosts.id })
+    .from(interactedPosts)
+    .where(eq(interactedPosts.postUrl, postUrl))
+    .limit(1)
+    .get();
+  return Boolean(existing);
+}
+
+function findMatchedBlacklistKeyword(
+  postText: string,
+  blacklist: string[]
+): string | null {
+  const lower = postText.toLowerCase();
+  for (const kw of blacklist) {
+    const clean = kw.trim().toLowerCase();
+    if (clean && lower.includes(clean)) {
+      return kw;
+    }
+  }
+  return null;
+}
+
+async function executeFeedCycle(triggerSource: string): Promise<void> {
+  if (isCycleActive || shuttingDown) return;
+
+  const appSettings = getAppSettings();
+  const account = getPrimaryAccount();
+
+  if (!appSettings.isEnabled) {
+    if (account.status === "RUNNING" || account.status === "IDLE") {
+      updateAccountStatus("STOPPED", account.lastError);
+    }
+    return;
+  }
+
+  if (account.status === "CHECKPOINT") {
+    return;
+  }
+
+  // 1. Check active hours and daily remaining quota before launching browser
+  if (
+    !isWithinActiveHours(
+      appSettings.activeStartHour,
+      appSettings.activeEndHour
+    )
+  ) {
+    if (account.status !== "IDLE") {
+      updateAccountStatus("IDLE", null);
+    }
+    return;
+  }
+
+  const initialStats = getDailyStatsSummary();
+  if (initialStats.remainingLikes <= 0) {
+    if (account.status !== "IDLE") {
+      updateAccountStatus("IDLE", null);
+      appendActivityLog({
+        level: "INFO",
+        message: `Kuota harian Like (${initialStats.maxLikesPerDay}) telah terpenuhi hari ini. Worker beristirahat hingga hari berikutnya.`,
+      });
+    }
+    return;
+  }
+
+  if (!account.cookiesEncrypted) {
+    const db = getDb();
+    db.update(settings)
+      .set({ isEnabled: false })
+      .where(eq(settings.id, appSettings.id))
+      .run();
+    updateAccountStatus(
+      "ERROR",
+      "Cookies Facebook belum dikonfigurasi pada halaman Akun & Sesi."
+    );
+    appendActivityLog({
+      level: "ERROR",
+      message:
+        "Worker tidak dapat berjalan karena cookies akun belum tersimpan.",
+    });
+    return;
+  }
+
+  isCycleActive = true;
+  let context: BrowserContext | null = null;
+  let page: Page | null = null;
+
+  try {
+    const decryptedCookiesJson = decryptSecret(account.cookiesEncrypted);
+    const normalizedCookies =
+      parseAndNormalizeFacebookCookies(decryptedCookiesJson);
+    const proxyConfig = parsePlaywrightProxy(account.proxyUrl);
+
+    const headless =
+      (process.env.BROWSER_HEADLESS ?? "false").trim().toLowerCase() === "true";
+
+    updateAccountStatus("RUNNING", null);
+    appendActivityLog({
+      level: "INFO",
+      message: `Memulai siklus beranda (${triggerSource}, mode headless=${String(headless)}, sisa kuota: ${initialStats.remainingLikes} Like / ${initialStats.remainingComments} Komentar).`,
+    });
+
+    activeBrowser = await chromium.launch({
+      headless,
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-blink-features=AutomationControlled",
+      ],
+    });
+
+    context = await activeBrowser.newContext({
+      ...(proxyConfig ? { proxy: proxyConfig } : {}),
+      locale: account.fbLanguage === "id" ? "id-ID" : "en-US",
+      viewport: { width: 1280, height: 820 },
+      userAgent:
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+    });
+
+    await context.addCookies(normalizedCookies);
+    page = await context.newPage();
+
+    // 2. Navigate to Facebook Home & run Checkpoint Detector
+    await page.goto("https://www.facebook.com/", {
+      waitUntil: "domcontentloaded",
+      timeout: 45_000,
+    });
+    await sleep(randomInt(3000, 5000));
+
+    const initialCheck = await detectCheckpointOrRestriction(page);
+    if (initialCheck.detected) {
+      await triggerCheckpointEmergencyStop(
+        page,
+        initialCheck.reason || "Halaman checkpoint/login terdeteksi saat membuka beranda."
+      );
+      return;
+    }
+
+    const seenInMemory = new Set<string>();
+    let actionsCompletedThisCycle = 0;
+
+    // 3. Natural gradual scroll & post discovery loop
+    for (
+      let round = 0;
+      round < MAX_SCROLL_ROUNDS_PER_CYCLE &&
+      actionsCompletedThisCycle < MAX_ACTIONS_PER_CYCLE;
+      round++
+    ) {
+      const liveSettings = getAppSettings();
+      if (shuttingDown || !liveSettings.isEnabled) {
+        updateAccountStatus("STOPPED", null);
+        return;
+      }
+
+      if (
+        !isWithinActiveHours(
+          liveSettings.activeStartHour,
+          liveSettings.activeEndHour
+        )
+      ) {
+        updateAccountStatus("IDLE", null);
+        return;
+      }
+
+      const preScrollCheck = await detectCheckpointOrRestriction(page);
+      if (preScrollCheck.detected) {
+        await triggerCheckpointEmergencyStop(
+          page,
+          preScrollCheck.reason || "Checkpoint terdeteksi di tengah siklus scroll."
+        );
+        return;
+      }
+
+      const posts = await extractVisibleFeedPosts(page);
+      const blacklist = parseBlacklistKeywords(liveSettings.blacklistKeywords);
+
+      for (const post of posts) {
+        if (actionsCompletedThisCycle >= MAX_ACTIONS_PER_CYCLE) break;
+        if (!getAppSettings().isEnabled || shuttingDown) {
+          updateAccountStatus("STOPPED", null);
+          return;
+        }
+
+        if (seenInMemory.has(post.postUrl)) continue;
+        seenInMemory.add(post.postUrl);
+
+        // 4. Skip if already in interacted_posts
+        if (hasAlreadyInteracted(post.postUrl)) {
+          continue;
+        }
+
+        const snippet = post.postText.replace(/\s+/g, " ").trim().slice(0, 140);
+
+        // Skip Sponsored / Ads
+        if (post.isSponsored) {
+          recordPostInteraction({
+            postUrl: post.postUrl,
+            postSnippet: snippet || "[Bersponsor]",
+            action: "SKIPPED",
+          });
+          appendActivityLog({
+            level: "INFO",
+            message: "Melewati postingan berlabel Bersponsor / Iklan.",
+            postUrl: post.postUrl,
+          });
+          continue;
+        }
+
+        // Skip Blacklist Keywords
+        const matchedKeyword = findMatchedBlacklistKeyword(
+          post.postText,
+          blacklist
+        );
+        if (matchedKeyword) {
+          recordPostInteraction({
+            postUrl: post.postUrl,
+            postSnippet: snippet,
+            action: "SKIPPED",
+          });
+          appendActivityLog({
+            level: "INFO",
+            message: `Melewati postingan karena mengandung kata kunci blacklist "${matchedKeyword}".`,
+            postUrl: post.postUrl,
+          });
+          continue;
+        }
+
+        const currentStats = getDailyStatsSummary();
+        if (currentStats.remainingLikes <= 0) {
+          updateAccountStatus("IDLE", null);
+          return;
+        }
+
+        // Checkpoint check strictly before performing interaction
+        const preActionCheck = await detectCheckpointOrRestriction(page);
+        if (preActionCheck.detected) {
+          await triggerCheckpointEmergencyStop(
+            page,
+            preActionCheck.reason || "Checkpoint terdeteksi sebelum melakukan Like."
+          );
+          return;
+        }
+
+        // 5. Decide action based on commentProbability & remaining quota
+        const latestSettings = getAppSettings();
+        const latestAccount = getPrimaryAccount();
+        const roll = Math.random() * 100;
+        const wantsComment =
+          currentStats.remainingComments > 0 &&
+          post.postText.trim().length >= 12 &&
+          roll < latestSettings.commentProbability;
+
+        let plannedComment: string | null = null;
+
+        if (wantsComment) {
+          const llmRes = await generateComment(post.postText);
+          if (llmRes.status === "SKIP") {
+            recordPostInteraction({
+              postUrl: post.postUrl,
+              postSnippet: snippet,
+              action: "SKIPPED",
+            });
+            appendActivityLog({
+              level: "WARN",
+              message: `Postingan dilewati sesuai aturan fallback LLM: ${llmRes.reason}`,
+              postUrl: post.postUrl,
+            });
+            continue;
+          }
+
+          if (llmRes.status === "LIKE_ONLY") {
+            appendActivityLog({
+              level: "WARN",
+              message: llmRes.reason,
+              postUrl: post.postUrl,
+            });
+          } else if (llmRes.status === "COMMENT") {
+            plannedComment = llmRes.commentText;
+            if (llmRes.usedFallback && llmRes.warning) {
+              appendActivityLog({
+                level: "WARN",
+                message: llmRes.warning,
+                postUrl: post.postUrl,
+              });
+            }
+          }
+        }
+
+        const likeResult = await performLikeOnArticle(
+          page,
+          post.handle,
+          latestAccount.fbLanguage
+        );
+
+        if (likeResult.alreadyLiked || !likeResult.liked) {
+          continue;
+        }
+
+        let finalAction: "LIKE" | "LIKE_AND_COMMENT" = "LIKE";
+        let postedCommentText: string | null = null;
+
+        if (plannedComment) {
+          await sleep(randomInt(1200, 2600));
+
+          const preCommentCheck = await detectCheckpointOrRestriction(page);
+          if (preCommentCheck.detected) {
+            await triggerCheckpointEmergencyStop(
+              page,
+              preCommentCheck.reason ||
+                "Checkpoint terdeteksi sebelum mengetik komentar."
+            );
+            return;
+          }
+
+          const commented = await performHumanCommentOnArticle(
+            page,
+            post.handle,
+            plannedComment,
+            latestAccount.fbLanguage
+          );
+
+          if (commented) {
+            finalAction = "LIKE_AND_COMMENT";
+            postedCommentText = plannedComment;
+          } else {
+            appendActivityLog({
+              level: "WARN",
+              message:
+                "Kotak komentar tidak ditemukan atau dikunci pada postingan ini; tercatat sebagai Like saja.",
+              postUrl: post.postUrl,
+            });
+          }
+        }
+
+        // 6. Record result to interacted_posts & activity_logs, then wait random delay
+        recordPostInteraction({
+          postUrl: post.postUrl,
+          postSnippet: snippet,
+          action: finalAction,
+          commentText: postedCommentText,
+        });
+
+        appendActivityLog({
+          level: "INFO",
+          message:
+            finalAction === "LIKE_AND_COMMENT"
+              ? `Berhasil Like & Komentar AI: "${postedCommentText}"`
+              : `Berhasil menyukai postingan: "${snippet.slice(0, 80) || "Postingan Beranda"}"`,
+          postUrl: post.postUrl,
+        });
+
+        actionsCompletedThisCycle += 1;
+
+        const delaySec = randomInt(
+          latestSettings.minDelaySec,
+          latestSettings.maxDelaySec
+        );
+        const keepGoing = await interruptibleDelay(delaySec);
+        if (!keepGoing) {
+          updateAccountStatus("STOPPED", null);
+          return;
+        }
+      }
+
+      await scrollFeedNaturally(page);
+    }
+
+    if (getAppSettings().isEnabled && getPrimaryAccount().status !== "CHECKPOINT") {
+      updateAccountStatus("IDLE", null);
+    }
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const screenshotPath = page
+      ? await captureWorkerScreenshot(page, "error")
+      : null;
+
+    if (getPrimaryAccount().status !== "CHECKPOINT") {
+      updateAccountStatus(
+        getAppSettings().isEnabled ? "ERROR" : "STOPPED",
+        errMsg
+      );
+    }
+
+    appendActivityLog({
+      level: "ERROR",
+      message: `Kesalahan pada siklus worker: ${errMsg}`,
+      screenshotPath,
+    });
+  } finally {
+    if (context) {
+      await context.close().catch(() => undefined);
+    }
+    if (activeBrowser) {
+      await activeBrowser.close().catch(() => undefined);
+      activeBrowser = null;
+    }
+    isCycleActive = false;
+  }
+}
+
+async function shutdownGracefully(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[fb-worker] Menerima sinyal ${signal}, menutup browser...`);
+
+  if (activeBrowser) {
+    await activeBrowser.close().catch(() => undefined);
+    activeBrowser = null;
+  }
+  process.exit(0);
+}
+
+async function bootstrapWorkerDaemon(): Promise<void> {
+  console.log("[fb-worker] Proses Background Worker FB Auto-Interaksi dimulai.");
+
+  const initialSettings = getAppSettings();
+  const initialAccount = getPrimaryAccount();
+  lastKnownEnabled = initialSettings.isEnabled;
+
+  if (!initialSettings.isEnabled && initialAccount.status === "RUNNING") {
+    updateAccountStatus("STOPPED", null);
+  }
+
+  // Scheduler utama: jalankan evaluasi siklus beranda setiap 3 menit
+  cron.schedule("*/3 * * * *", () => {
+    void executeFeedCycle("cron-3m");
+  });
+
+  // Poller ringan tiap 5 detik agar tombol Start / Stop di Dashboard direspons instan
+  setInterval(() => {
+    if (shuttingDown) return;
+    const current = getAppSettings();
+    if (current.isEnabled && !lastKnownEnabled) {
+      lastKnownEnabled = true;
+      void executeFeedCycle("dashboard-start");
+    } else if (!current.isEnabled && lastKnownEnabled) {
+      lastKnownEnabled = false;
+      if (!isCycleActive && getPrimaryAccount().status !== "CHECKPOINT") {
+        updateAccountStatus("STOPPED", null);
+      }
+    }
+  }, 5000);
+
+  if (initialSettings.isEnabled) {
+    void executeFeedCycle("startup");
+  }
+}
+
+process.on("SIGINT", () => void shutdownGracefully("SIGINT"));
+process.on("SIGTERM", () => void shutdownGracefully("SIGTERM"));
+
+void bootstrapWorkerDaemon();
