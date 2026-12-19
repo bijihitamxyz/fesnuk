@@ -66,6 +66,14 @@ export const settings = sqliteTable("settings", {
   activeEndHour: integer("active_end_hour").notNull().default(22),
   minDelaySec: integer("min_delay_sec").notNull().default(25),
   maxDelaySec: integer("max_delay_sec").notNull().default(75),
+  burstLikesMin: integer("burst_likes_min").notNull().default(2),
+  burstLikesMax: integer("burst_likes_max").notNull().default(5),
+  burstCommentsMin: integer("burst_comments_min").notNull().default(1),
+  burstCommentsMax: integer("burst_comments_max").notNull().default(2),
+  actionDelayMinSec: integer("action_delay_min_sec").notNull().default(10),
+  actionDelayMaxSec: integer("action_delay_max_sec").notNull().default(25),
+  cooldownMinMinutes: integer("cooldown_min_minutes").notNull().default(2),
+  cooldownMaxMinutes: integer("cooldown_max_minutes").notNull().default(5),
   blacklistKeywords: text("blacklist_keywords")
     .notNull()
     .default(

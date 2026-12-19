@@ -79,13 +79,55 @@ export const rulesUpdateSchema = z
     minDelaySec: z.coerce
       .number()
       .int()
-      .min(5, "Jeda minimum paling sedikit 5 detik.")
-      .max(3600, "Jeda minimum maksimal 3600 detik."),
+      .min(0, "Jeda minimum tidak boleh negatif.")
+      .max(3600, "Jeda minimum maksimal 3600 detik.")
+      .optional(),
     maxDelaySec: z.coerce
       .number()
       .int()
-      .min(5, "Jeda maksimum paling sedikit 5 detik.")
-      .max(7200, "Jeda maksimum maksimal 7200 detik."),
+      .min(0, "Jeda maksimum tidak boleh negatif.")
+      .max(7200, "Jeda maksimum maksimal 7200 detik.")
+      .optional(),
+    burstLikesMin: z.coerce
+      .number()
+      .int("Like per gelombang (Min) harus bilangan bulat.")
+      .min(0, "Like per gelombang (Min) tidak boleh negatif.")
+      .max(500, "Like per gelombang (Min) maksimal 500."),
+    burstLikesMax: z.coerce
+      .number()
+      .int("Like per gelombang (Max) harus bilangan bulat.")
+      .min(0, "Like per gelombang (Max) tidak boleh negatif.")
+      .max(500, "Like per gelombang (Max) maksimal 500."),
+    burstCommentsMin: z.coerce
+      .number()
+      .int("Komentar per gelombang (Min) harus bilangan bulat.")
+      .min(0, "Komentar per gelombang (Min) tidak boleh negatif.")
+      .max(200, "Komentar per gelombang (Min) maksimal 200."),
+    burstCommentsMax: z.coerce
+      .number()
+      .int("Komentar per gelombang (Max) harus bilangan bulat.")
+      .min(0, "Komentar per gelombang (Max) tidak boleh negatif.")
+      .max(200, "Komentar per gelombang (Max) maksimal 200."),
+    actionDelayMinSec: z.coerce
+      .number()
+      .int("Jeda antar-aksi (Min) harus bilangan bulat.")
+      .min(0, "Jeda antar-aksi (Min) tidak boleh negatif.")
+      .max(3600, "Jeda antar-aksi (Min) maksimal 3600 detik."),
+    actionDelayMaxSec: z.coerce
+      .number()
+      .int("Jeda antar-aksi (Max) harus bilangan bulat.")
+      .min(0, "Jeda antar-aksi (Max) tidak boleh negatif.")
+      .max(7200, "Jeda antar-aksi (Max) maksimal 7200 detik."),
+    cooldownMinMinutes: z.coerce
+      .number()
+      .int("Istirahat antar-gelombang (Min) harus bilangan bulat.")
+      .min(0, "Istirahat antar-gelombang (Min) tidak boleh negatif.")
+      .max(1440, "Istirahat antar-gelombang (Min) maksimal 1440 menit."),
+    cooldownMaxMinutes: z.coerce
+      .number()
+      .int("Istirahat antar-gelombang (Max) harus bilangan bulat.")
+      .min(0, "Istirahat antar-gelombang (Max) tidak boleh negatif.")
+      .max(1440, "Istirahat antar-gelombang (Max) maksimal 1440 menit."),
     blacklistKeywords: z
       .array(z.string().trim().min(1))
       .max(300, "Maksimal 300 kata kunci blacklist."),
@@ -103,9 +145,50 @@ export const rulesUpdateSchema = z
       .nullable()
       .transform((v) => (v ? v : null)),
   })
-  .refine((data) => data.maxDelaySec >= data.minDelaySec, {
-    message: "Jeda maksimum harus lebih besar atau sama dengan jeda minimum.",
-    path: ["maxDelaySec"],
+  .superRefine((data, ctx) => {
+    if (
+      data.minDelaySec !== undefined &&
+      data.maxDelaySec !== undefined &&
+      data.maxDelaySec < data.minDelaySec
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Jeda maksimum harus lebih besar atau sama dengan jeda minimum.",
+        path: ["maxDelaySec"],
+      });
+    }
+    if (data.burstLikesMax < data.burstLikesMin) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Like per gelombang (Max) harus lebih besar atau sama dengan Min.",
+        path: ["burstLikesMax"],
+      });
+    }
+    if (data.burstCommentsMax < data.burstCommentsMin) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Komentar per gelombang (Max) harus lebih besar atau sama dengan Min.",
+        path: ["burstCommentsMax"],
+      });
+    }
+    if (data.actionDelayMaxSec < data.actionDelayMinSec) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Jeda antar-aksi maksimum harus lebih besar atau sama dengan minimum.",
+        path: ["actionDelayMaxSec"],
+      });
+    }
+    if (data.cooldownMaxMinutes < data.cooldownMinMinutes) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Istirahat antar-gelombang maksimum harus lebih besar atau sama dengan minimum.",
+        path: ["cooldownMaxMinutes"],
+      });
+    }
   });
 
 const singleLlmProviderItemSchema = z.object({

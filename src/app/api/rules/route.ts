@@ -21,6 +21,14 @@ function serializeRules(row: ReturnType<typeof getAppSettings>) {
     activeEndHour: row.activeEndHour,
     minDelaySec: row.minDelaySec,
     maxDelaySec: row.maxDelaySec,
+    burstLikesMin: row.burstLikesMin,
+    burstLikesMax: row.burstLikesMax,
+    burstCommentsMin: row.burstCommentsMin,
+    burstCommentsMax: row.burstCommentsMax,
+    actionDelayMinSec: row.actionDelayMinSec,
+    actionDelayMaxSec: row.actionDelayMaxSec,
+    cooldownMinMinutes: row.cooldownMinMinutes,
+    cooldownMaxMinutes: row.cooldownMaxMinutes,
     blacklistKeywords: parseBlacklistKeywords(row.blacklistKeywords),
     hasTelegramBotToken: hasTelegramToken,
     telegramBotTokenMasked: hasTelegramToken ? "••••••••••••••••" : "",
@@ -102,8 +110,16 @@ export async function PUT(req: NextRequest) {
         commentProbability: data.commentProbability,
         activeStartHour: data.activeStartHour,
         activeEndHour: data.activeEndHour,
-        minDelaySec: data.minDelaySec,
-        maxDelaySec: data.maxDelaySec,
+        minDelaySec: data.minDelaySec ?? data.actionDelayMinSec,
+        maxDelaySec: data.maxDelaySec ?? data.actionDelayMaxSec,
+        burstLikesMin: data.burstLikesMin,
+        burstLikesMax: data.burstLikesMax,
+        burstCommentsMin: data.burstCommentsMin,
+        burstCommentsMax: data.burstCommentsMax,
+        actionDelayMinSec: data.actionDelayMinSec,
+        actionDelayMaxSec: data.actionDelayMaxSec,
+        cooldownMinMinutes: data.cooldownMinMinutes,
+        cooldownMaxMinutes: data.cooldownMaxMinutes,
         blacklistKeywords: JSON.stringify(cleanKeywords),
         telegramBotToken: nextBotToken,
         telegramChatId: data.telegramChatId,
@@ -115,7 +131,7 @@ export async function PUT(req: NextRequest) {
 
     appendActivityLog({
       level: "INFO",
-      message: `Aturan & filter diperbarui (Kuota: ${updated.maxLikesPerDay} Like / ${updated.maxCommentsPerDay} Komentar, Jam Aktif: ${String(updated.activeStartHour).padStart(2, "0")}:00–${String(updated.activeEndHour).padStart(2, "0")}:59).`,
+      message: `Aturan & filter diperbarui (Kuota: ${updated.maxLikesPerDay} Like / ${updated.maxCommentsPerDay} Komentar, Gelombang: ${updated.burstLikesMin}–${updated.burstLikesMax} Like & ${updated.burstCommentsMin}–${updated.burstCommentsMax} Komentar, Jeda: ${updated.actionDelayMinSec}–${updated.actionDelayMaxSec} dtk, Istirahat: ${updated.cooldownMinMinutes}–${updated.cooldownMaxMinutes} mnt, Jam Aktif: ${String(updated.activeStartHour).padStart(2, "0")}:00–${String(updated.activeEndHour).padStart(2, "0")}:59).`,
     });
 
     return NextResponse.json({

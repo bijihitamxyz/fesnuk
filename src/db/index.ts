@@ -39,6 +39,35 @@ declare global {
   var __fesnukBootstrapped: boolean | undefined;
 }
 
+const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
+  name: string;
+  defaultValue: number;
+}> = [
+  { name: "burst_likes_min", defaultValue: 2 },
+  { name: "burst_likes_max", defaultValue: 5 },
+  { name: "burst_comments_min", defaultValue: 1 },
+  { name: "burst_comments_max", defaultValue: 2 },
+  { name: "action_delay_min_sec", defaultValue: 10 },
+  { name: "action_delay_max_sec", defaultValue: 25 },
+  { name: "cooldown_min_minutes", defaultValue: 2 },
+  { name: "cooldown_max_minutes", defaultValue: 5 },
+];
+
+function ensureSettingsColumns(sqlite: Database.Database): void {
+  const existingCols = sqlite
+    .prepare("PRAGMA table_info(settings)")
+    .all() as Array<{ name: string }>;
+  const existingSet = new Set(existingCols.map((col) => col.name));
+
+  for (const col of SETTINGS_MIGRATION_COLUMNS) {
+    if (!existingSet.has(col.name)) {
+      sqlite.exec(
+        `ALTER TABLE settings ADD COLUMN ${col.name} INTEGER NOT NULL DEFAULT ${col.defaultValue}`
+      );
+    }
+  }
+}
+
 function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("busy_timeout = 5000");
@@ -67,6 +96,14 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       active_end_hour INTEGER NOT NULL DEFAULT 22,
       min_delay_sec INTEGER NOT NULL DEFAULT 25,
       max_delay_sec INTEGER NOT NULL DEFAULT 75,
+      burst_likes_min INTEGER NOT NULL DEFAULT 2,
+      burst_likes_max INTEGER NOT NULL DEFAULT 5,
+      burst_comments_min INTEGER NOT NULL DEFAULT 1,
+      burst_comments_max INTEGER NOT NULL DEFAULT 2,
+      action_delay_min_sec INTEGER NOT NULL DEFAULT 10,
+      action_delay_max_sec INTEGER NOT NULL DEFAULT 25,
+      cooldown_min_minutes INTEGER NOT NULL DEFAULT 2,
+      cooldown_max_minutes INTEGER NOT NULL DEFAULT 5,
       blacklist_keywords TEXT NOT NULL DEFAULT '[]',
       telegram_bot_token TEXT,
       telegram_chat_id TEXT
@@ -112,6 +149,8 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       ON activity_logs(level);
   `);
 
+  ensureSettingsColumns(sqlite);
+
   const now = new Date().toISOString();
 
   const accountCount = sqlite
@@ -135,8 +174,13 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
         `INSERT INTO settings (
           is_enabled, max_likes_per_day, max_comments_per_day,
           comment_probability, active_start_hour, active_end_hour,
-          min_delay_sec, max_delay_sec, blacklist_keywords
-        ) VALUES (0, 25, 8, 30, 7, 22, 25, 75, ?)`
+          min_delay_sec, max_delay_sec,
+          burst_likes_min, burst_likes_max,
+          burst_comments_min, burst_comments_max,
+          action_delay_min_sec, action_delay_max_sec,
+          cooldown_min_minutes, cooldown_max_minutes,
+          blacklist_keywords
+        ) VALUES (0, 25, 8, 30, 7, 22, 25, 75, 2, 5, 1, 2, 10, 25, 2, 5, ?)`
       )
       .run(DEFAULT_BLACKLIST);
   }
@@ -227,6 +271,14 @@ export function getAppSettings(): schema.SettingsRow {
       activeEndHour: 22,
       minDelaySec: 25,
       maxDelaySec: 75,
+      burstLikesMin: 2,
+      burstLikesMax: 5,
+      burstCommentsMin: 1,
+      burstCommentsMax: 2,
+      actionDelayMinSec: 10,
+      actionDelayMaxSec: 25,
+      cooldownMinMinutes: 2,
+      cooldownMaxMinutes: 5,
       blacklistKeywords: DEFAULT_BLACKLIST,
     })
     .run();

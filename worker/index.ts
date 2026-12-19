@@ -1,6 +1,5 @@
 import "dotenv/config";
 import path from "node:path";
-import cron from "node-cron";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { eq } from "drizzle-orm";
 import {
@@ -24,6 +23,7 @@ import {
   isWithinActiveHours,
   parseBlacklistKeywords,
 } from "@/lib/quota";
+import { computeBurstTargets } from "@/lib/rhythm";
 import { sendTelegramAlert } from "@/lib/telegram";
 import {
   captureWorkerScreenshot,
@@ -40,8 +40,10 @@ import {
 } from "./facebook";
 import { acquireWorkerLock, releaseWorkerLock } from "./lockfile";
 
-const MAX_ACTIONS_PER_CYCLE = 4;
-const MAX_SCROLL_ROUNDS_PER_CYCLE = 7;
+const BASE_SCROLL_ROUNDS_PER_CYCLE = 7;
+const MAX_SCROLL_ROUNDS_CAP = 40;
+const SCHEDULER_CHECK_MIN_MS = 15_000;
+const SCHEDULER_CHECK_MAX_MS = 30_000;
 const FEED_RENDER_WAIT_TIMEOUT_MS = 12_000;
 const FEED_POST_ACTION_SELECTOR = [
   '[role="main"] [aria-label*="Like" i]',
@@ -57,6 +59,22 @@ let shuttingDown = false;
 let activeBrowser: Browser | null = null;
 let lastKnownEnabled = false;
 let hasAcquiredWorkerLock = false;
+let nextRunAt: number | null = null;
+let schedulerTimer: ReturnType<typeof setTimeout> | null = null;
+let controlPollerTimer: ReturnType<typeof setInterval> | null = null;
+
+function scheduleRandomCooldown(
+  appSettings: ReturnType<typeof getAppSettings>,
+  minFloorMinutes = 0
+): number {
+  const rolledMinutes = randomInt(
+    appSettings.cooldownMinMinutes,
+    appSettings.cooldownMaxMinutes
+  );
+  const cooldownMinutes = Math.max(minFloorMinutes, rolledMinutes);
+  nextRunAt = Date.now() + cooldownMinutes * 60_000;
+  return cooldownMinutes;
+}
 
 function updateAccountStatus(
   status: "IDLE" | "RUNNING" | "STOPPED" | "CHECKPOINT" | "ERROR",
@@ -89,6 +107,7 @@ async function triggerCheckpointEmergencyStop(
   page: Page,
   reason: string
 ): Promise<void> {
+  nextRunAt = null;
   const db = getDb();
   const appSettings = getAppSettings();
   const account = getPrimaryAccount();
@@ -193,6 +212,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
         appSettings.activeEndHour
       )
     ) {
+      nextRunAt = null;
       if (account.status !== "IDLE") {
         updateAccountStatus("IDLE", null);
       }
@@ -201,6 +221,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
 
     const initialStats = getDailyStatsSummary();
     if (initialStats.remainingLikes <= 0) {
+      nextRunAt = null;
       if (account.status !== "IDLE") {
         updateAccountStatus("IDLE", null);
         appendActivityLog({
@@ -212,6 +233,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     }
 
     if (!account.cookiesEncrypted) {
+      nextRunAt = null;
       const db = getDb();
       db.update(settings)
         .set({ isEnabled: false })
@@ -226,6 +248,32 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
         message:
           "Worker tidak dapat berjalan karena cookies akun belum tersimpan.",
       });
+      return;
+    }
+
+    const { targetLikes, targetComments } = computeBurstTargets({
+      burstLikesMin: appSettings.burstLikesMin,
+      burstLikesMax: appSettings.burstLikesMax,
+      burstCommentsMin: appSettings.burstCommentsMin,
+      burstCommentsMax: appSettings.burstCommentsMax,
+      remainingLikes: initialStats.remainingLikes,
+      remainingComments: initialStats.remainingComments,
+      unlimitedQuota: false,
+      rollInt: randomInt,
+    });
+
+    if (targetLikes <= 0) {
+      const cooldownMinutes = scheduleRandomCooldown(appSettings);
+      appendActivityLog({
+        level: "INFO",
+        message: `Gelombang selesai: 0/0 Like, 0/0 Komentar. Istirahat acak ${cooldownMinutes} menit...`,
+      });
+      if (
+        getAppSettings().isEnabled &&
+        getPrimaryAccount().status !== "CHECKPOINT"
+      ) {
+        updateAccountStatus("IDLE", null);
+      }
       return;
     }
 
@@ -248,7 +296,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     updateAccountStatus("RUNNING", null);
     appendActivityLog({
       level: "INFO",
-      message: `Memulai siklus beranda (${triggerSource}, mode headless=${String(headless)}${headlessResolution.fallbackToHeadless ? " [fallback DISPLAY kosong]" : ""}, sisa kuota: ${initialStats.remainingLikes} Like / ${initialStats.remainingComments} Komentar).`,
+      message: `Memulai gelombang beranda (${triggerSource}, target acak: ${targetLikes} Like / ${targetComments} Komentar, mode headless=${String(headless)}${headlessResolution.fallbackToHeadless ? " [fallback DISPLAY kosong]" : ""}, sisa kuota: ${initialStats.remainingLikes} Like / ${initialStats.remainingComments} Komentar).`,
     });
 
     const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH?.trim() || undefined;
@@ -332,31 +380,47 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     const detectedPostUrls = new Set<string>();
     let bestExtractionDiag: FeedRejectionStats | null = null;
     const extractEvalErrors: string[] = [];
-    let actionsCompletedThisCycle = 0;
-    let cycleLikes = 0;
-    let cycleComments = 0;
+    let likesThisCycle = 0;
+    let commentsThisCycle = 0;
     let cycleSkipped = 0;
     let summaryLogged = false;
+    const maxScrollRounds = Math.min(
+      MAX_SCROLL_ROUNDS_CAP,
+      Math.max(BASE_SCROLL_ROUNDS_PER_CYCLE, targetLikes * 2 + 3)
+    );
 
-    const logCycleSummary = (): void => {
+    const logWaveSummary = (options?: {
+      cooldownMinutes?: number;
+      interruptedReason?: string;
+    }): void => {
       if (summaryLogged) return;
       summaryLogged = true;
+      if (options?.cooldownMinutes !== undefined) {
+        appendActivityLog({
+          level: "INFO",
+          message: `Gelombang selesai: ${likesThisCycle}/${targetLikes} Like, ${commentsThisCycle}/${targetComments} Komentar. Istirahat acak ${options.cooldownMinutes} menit...`,
+        });
+        return;
+      }
+      const suffix = options?.interruptedReason
+        ? ` (${options.interruptedReason})`
+        : "";
       appendActivityLog({
         level: "INFO",
-        message: `Ringkasan siklus beranda (${triggerSource}): terdeteksi ${detectedPostUrls.size} postingan, ${cycleLikes} Like, ${cycleComments} Komentar, ${cycleSkipped} dilewati.`,
+        message: `Gelombang dihentikan${suffix}: ${likesThisCycle}/${targetLikes} Like, ${commentsThisCycle}/${targetComments} Komentar, ${cycleSkipped} dilewati (terdeteksi ${detectedPostUrls.size} postingan).`,
       });
     };
 
     // 3. Natural gradual scroll & post discovery loop
     for (
       let round = 0;
-      round < MAX_SCROLL_ROUNDS_PER_CYCLE &&
-      actionsCompletedThisCycle < MAX_ACTIONS_PER_CYCLE;
+      round < maxScrollRounds && likesThisCycle < targetLikes;
       round++
     ) {
       const liveSettings = getAppSettings();
       if (shuttingDown || !liveSettings.isEnabled) {
-        logCycleSummary();
+        nextRunAt = null;
+        logWaveSummary({ interruptedReason: "worker nonaktif" });
         updateAccountStatus("STOPPED", null);
         return;
       }
@@ -367,7 +431,8 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
           liveSettings.activeEndHour
         )
       ) {
-        logCycleSummary();
+        nextRunAt = null;
+        logWaveSummary({ interruptedReason: "di luar jam aktif" });
         updateAccountStatus("IDLE", null);
         return;
       }
@@ -408,9 +473,10 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
         }
 
         for (const post of posts) {
-          if (actionsCompletedThisCycle >= MAX_ACTIONS_PER_CYCLE) break;
+          if (likesThisCycle >= targetLikes) break;
           if (!getAppSettings().isEnabled || shuttingDown) {
-            logCycleSummary();
+            nextRunAt = null;
+            logWaveSummary({ interruptedReason: "worker nonaktif" });
             updateAccountStatus("STOPPED", null);
             return;
           }
@@ -470,7 +536,8 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
 
           const currentStats = getDailyStatsSummary();
           if (currentStats.remainingLikes <= 0) {
-            logCycleSummary();
+            nextRunAt = null;
+            logWaveSummary({ interruptedReason: "kuota harian terpenuhi" });
             updateAccountStatus("IDLE", null);
             return;
           }
@@ -488,14 +555,24 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
             return;
           }
 
-          // 5. Decide action based on commentProbability & remaining quota
+          // 5. Decide action based on randomized wave comment target, probability & remaining quota
           const latestSettings = getAppSettings();
           const latestAccount = getPrimaryAccount();
+          const remainingLikesInWave = Math.max(0, targetLikes - likesThisCycle);
+          const remainingCommentsNeeded = Math.max(
+            0,
+            targetComments - commentsThisCycle
+          );
+          const canComment =
+            remainingCommentsNeeded > 0 &&
+            currentStats.remainingComments > 0 &&
+            latestSettings.commentProbability > 0 &&
+            post.postText.trim().length >= 12;
           const roll = Math.random() * 100;
           const wantsComment =
-            currentStats.remainingComments > 0 &&
-            post.postText.trim().length >= 12 &&
-            roll < latestSettings.commentProbability;
+            canComment &&
+            (remainingLikesInWave <= remainingCommentsNeeded ||
+              roll < latestSettings.commentProbability);
 
           let plannedComment: string | null = null;
 
@@ -609,21 +686,25 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
             postUrl: post.postUrl,
           });
 
-          actionsCompletedThisCycle += 1;
-          cycleLikes += 1;
+          likesThisCycle += 1;
           if (finalAction === "LIKE_AND_COMMENT") {
-            cycleComments += 1;
+            commentsThisCycle += 1;
           }
 
-          const delaySec = randomInt(
-            latestSettings.minDelaySec,
-            latestSettings.maxDelaySec
-          );
-          const keepGoing = await interruptibleDelay(delaySec);
-          if (!keepGoing) {
-            logCycleSummary();
-            updateAccountStatus("STOPPED", null);
-            return;
+          if (likesThisCycle < targetLikes) {
+            const delaySec = randomInt(
+              latestSettings.actionDelayMinSec,
+              latestSettings.actionDelayMaxSec
+            );
+            if (delaySec > 0) {
+              const keepGoing = await interruptibleDelay(delaySec);
+              if (!keepGoing) {
+                nextRunAt = null;
+                logWaveSummary({ interruptedReason: "worker nonaktif" });
+                updateAccountStatus("STOPPED", null);
+                return;
+              }
+            }
           }
         }
       } finally {
@@ -633,8 +714,8 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       }
 
       if (
-        round < MAX_SCROLL_ROUNDS_PER_CYCLE - 1 &&
-        actionsCompletedThisCycle < MAX_ACTIONS_PER_CYCLE
+        round < maxScrollRounds - 1 &&
+        likesThisCycle < targetLikes
       ) {
         await scrollFeedNaturally(page);
       }
@@ -710,10 +791,19 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       });
     }
 
-    logCycleSummary();
+    const postWaveSettings = getAppSettings();
+    const postWaveAccount = getPrimaryAccount();
 
-    if (getAppSettings().isEnabled && getPrimaryAccount().status !== "CHECKPOINT") {
+    if (postWaveSettings.isEnabled && postWaveAccount.status !== "CHECKPOINT") {
+      const cooldownMinutes = scheduleRandomCooldown(postWaveSettings);
+      logWaveSummary({ cooldownMinutes });
       updateAccountStatus("IDLE", null);
+    } else if (!postWaveSettings.isEnabled) {
+      nextRunAt = null;
+      logWaveSummary({ interruptedReason: "worker nonaktif" });
+      if (postWaveAccount.status !== "CHECKPOINT") {
+        updateAccountStatus("STOPPED", null);
+      }
     }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
@@ -721,11 +811,20 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       ? await captureWorkerScreenshot(page, "error")
       : null;
 
-    if (getPrimaryAccount().status !== "CHECKPOINT") {
+    const latestSettings = getAppSettings();
+    const latestAccount = getPrimaryAccount();
+    if (latestAccount.status !== "CHECKPOINT") {
       updateAccountStatus(
-        getAppSettings().isEnabled ? "ERROR" : "STOPPED",
+        latestSettings.isEnabled ? "ERROR" : "STOPPED",
         errMsg
       );
+      if (latestSettings.isEnabled) {
+        scheduleRandomCooldown(latestSettings, 1);
+      } else {
+        nextRunAt = null;
+      }
+    } else {
+      nextRunAt = null;
     }
 
     appendActivityLog({
@@ -754,6 +853,14 @@ function cleanupWorkerLock(): void {
 async function shutdownGracefully(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (schedulerTimer) {
+    clearTimeout(schedulerTimer);
+    schedulerTimer = null;
+  }
+  if (controlPollerTimer) {
+    clearInterval(controlPollerTimer);
+    controlPollerTimer = null;
+  }
   console.log(`[fb-worker] Menerima sinyal ${signal}, menutup browser...`);
 
   if (activeBrowser) {
@@ -784,20 +891,51 @@ async function bootstrapWorkerDaemon(): Promise<void> {
     updateAccountStatus("STOPPED", null);
   }
 
-  // Scheduler utama: jalankan evaluasi siklus beranda setiap 3 menit
-  cron.schedule("*/3 * * * *", () => {
-    void executeFeedCycle("cron-3m");
-  });
+  // Scheduler dinamis berbasis nextRunAt: cek setiap 15-30 detik apakah masuk jam aktif & melewati nextRunAt
+  const scheduleNextEvaluation = (): void => {
+    if (shuttingDown) return;
+    const pollMs = randomInt(SCHEDULER_CHECK_MIN_MS, SCHEDULER_CHECK_MAX_MS);
+    schedulerTimer = setTimeout(() => {
+      schedulerTimer = null;
+      if (shuttingDown) return;
+
+      if (!isCycleRunning) {
+        const current = getAppSettings();
+        const account = getPrimaryAccount();
+
+        if (current.isEnabled && account.status !== "CHECKPOINT") {
+          if (
+            !isWithinActiveHours(
+              current.activeStartHour,
+              current.activeEndHour
+            )
+          ) {
+            nextRunAt = null;
+            if (account.status !== "IDLE") {
+              updateAccountStatus("IDLE", null);
+            }
+          } else if (nextRunAt === null || Date.now() >= nextRunAt) {
+            void executeFeedCycle("dynamic-schedule");
+          }
+        }
+      }
+
+      scheduleNextEvaluation();
+    }, pollMs);
+  };
+  scheduleNextEvaluation();
 
   // Poller ringan tiap 5 detik agar tombol Start / Stop di Dashboard direspons instan
-  setInterval(() => {
+  controlPollerTimer = setInterval(() => {
     if (shuttingDown) return;
     const current = getAppSettings();
     if (current.isEnabled && !lastKnownEnabled) {
       lastKnownEnabled = true;
+      nextRunAt = null;
       void executeFeedCycle("dashboard-start");
     } else if (!current.isEnabled && lastKnownEnabled) {
       lastKnownEnabled = false;
+      nextRunAt = null;
       if (!isCycleRunning && getPrimaryAccount().status !== "CHECKPOINT") {
         updateAccountStatus("STOPPED", null);
       }

@@ -2,6 +2,8 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  Activity,
+  AlertTriangle,
   Bell,
   CheckCircle2,
   Plus,
@@ -9,6 +11,10 @@ import {
   Send,
   X,
 } from "lucide-react";
+import {
+  DEFAULT_RHYTHM_CONFIG,
+  evaluateRhythmRisk,
+} from "@/lib/rhythm";
 
 interface RulesDto {
   id: number;
@@ -20,6 +26,14 @@ interface RulesDto {
   activeEndHour: number;
   minDelaySec: number;
   maxDelaySec: number;
+  burstLikesMin: number;
+  burstLikesMax: number;
+  burstCommentsMin: number;
+  burstCommentsMax: number;
+  actionDelayMinSec: number;
+  actionDelayMaxSec: number;
+  cooldownMinMinutes: number;
+  cooldownMaxMinutes: number;
   blacklistKeywords: string[];
   hasTelegramBotToken: boolean;
   telegramBotTokenMasked: string;
@@ -38,8 +52,30 @@ export default function RulesFilterPage() {
   const [commentProbability, setCommentProbability] = useState(30);
   const [activeStartHour, setActiveStartHour] = useState(7);
   const [activeEndHour, setActiveEndHour] = useState(22);
-  const [minDelaySec, setMinDelaySec] = useState(25);
-  const [maxDelaySec, setMaxDelaySec] = useState(75);
+  const [burstLikesMin, setBurstLikesMin] = useState(
+    DEFAULT_RHYTHM_CONFIG.burstLikesMin
+  );
+  const [burstLikesMax, setBurstLikesMax] = useState(
+    DEFAULT_RHYTHM_CONFIG.burstLikesMax
+  );
+  const [burstCommentsMin, setBurstCommentsMin] = useState(
+    DEFAULT_RHYTHM_CONFIG.burstCommentsMin
+  );
+  const [burstCommentsMax, setBurstCommentsMax] = useState(
+    DEFAULT_RHYTHM_CONFIG.burstCommentsMax
+  );
+  const [actionDelayMinSec, setActionDelayMinSec] = useState(
+    DEFAULT_RHYTHM_CONFIG.actionDelayMinSec
+  );
+  const [actionDelayMaxSec, setActionDelayMaxSec] = useState(
+    DEFAULT_RHYTHM_CONFIG.actionDelayMaxSec
+  );
+  const [cooldownMinMinutes, setCooldownMinMinutes] = useState(
+    DEFAULT_RHYTHM_CONFIG.cooldownMinMinutes
+  );
+  const [cooldownMaxMinutes, setCooldownMaxMinutes] = useState(
+    DEFAULT_RHYTHM_CONFIG.cooldownMaxMinutes
+  );
   const [keywords, setKeywords] = useState<string[]>([]);
   const [newKeyword, setNewKeyword] = useState("");
 
@@ -65,8 +101,14 @@ export default function RulesFilterPage() {
         setCommentProbability(r.commentProbability);
         setActiveStartHour(r.activeStartHour);
         setActiveEndHour(r.activeEndHour);
-        setMinDelaySec(r.minDelaySec);
-        setMaxDelaySec(r.maxDelaySec);
+        setBurstLikesMin(r.burstLikesMin);
+        setBurstLikesMax(r.burstLikesMax);
+        setBurstCommentsMin(r.burstCommentsMin);
+        setBurstCommentsMax(r.burstCommentsMax);
+        setActionDelayMinSec(r.actionDelayMinSec);
+        setActionDelayMaxSec(r.actionDelayMaxSec);
+        setCooldownMinMinutes(r.cooldownMinMinutes);
+        setCooldownMaxMinutes(r.cooldownMaxMinutes);
         setKeywords(r.blacklistKeywords);
         setHasTelegramBotToken(r.hasTelegramBotToken);
         setTelegramChatId(r.telegramChatId || "");
@@ -149,8 +191,14 @@ export default function RulesFilterPage() {
           commentProbability,
           activeStartHour,
           activeEndHour,
-          minDelaySec,
-          maxDelaySec,
+          burstLikesMin,
+          burstLikesMax,
+          burstCommentsMin,
+          burstCommentsMax,
+          actionDelayMinSec,
+          actionDelayMaxSec,
+          cooldownMinMinutes,
+          cooldownMaxMinutes,
           blacklistKeywords: keywords,
           telegramBotToken: telegramBotToken.trim() || null,
           clearTelegramBotToken,
@@ -171,6 +219,14 @@ export default function RulesFilterPage() {
         return;
       }
 
+      setBurstLikesMin(data.rules.burstLikesMin);
+      setBurstLikesMax(data.rules.burstLikesMax);
+      setBurstCommentsMin(data.rules.burstCommentsMin);
+      setBurstCommentsMax(data.rules.burstCommentsMax);
+      setActionDelayMinSec(data.rules.actionDelayMinSec);
+      setActionDelayMaxSec(data.rules.actionDelayMaxSec);
+      setCooldownMinMinutes(data.rules.cooldownMinMinutes);
+      setCooldownMaxMinutes(data.rules.cooldownMaxMinutes);
       setKeywords(data.rules.blacklistKeywords);
       setHasTelegramBotToken(data.rules.hasTelegramBotToken);
       setTelegramBotToken("");
@@ -185,6 +241,17 @@ export default function RulesFilterPage() {
       setSaving(false);
     }
   }
+
+  const rhythmRisk = evaluateRhythmRisk({
+    burstLikesMin,
+    burstLikesMax,
+    burstCommentsMin,
+    burstCommentsMax,
+    actionDelayMinSec,
+    actionDelayMaxSec,
+    cooldownMinMinutes,
+    cooldownMaxMinutes,
+  });
 
   return (
     <div className="space-y-6">
@@ -291,18 +358,18 @@ export default function RulesFilterPage() {
           </div>
         </section>
 
-        {/* Jam Aktif & Jeda Acak */}
+        {/* Jam Aktif */}
         <section className="card-surface space-y-5 p-6">
           <div>
             <h2 className="text-sm font-semibold text-neutral-900">
-              Rentang Jam Aktif &amp; Jeda Natural
+              Rentang Jam Aktif
             </h2>
             <p className="text-xs text-neutral-500">
-              Worker otomatis beristirahat (`IDLE`) di luar jam aktif dan memberi jeda acak antar postingan.
+              Worker otomatis beristirahat (`IDLE`) di luar jam operasional yang dipilih.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div>
               <label htmlFor="start-hour" className="label-base">
                 Jam Mulai Aktif
@@ -340,39 +407,237 @@ export default function RulesFilterPage() {
                 ))}
               </select>
             </div>
+          </div>
+        </section>
 
+        {/* Ritme & Gelombang Acak */}
+        <section className="card-surface space-y-5 p-6">
+          <div className="flex items-start gap-2.5">
+            <Activity
+              className="mt-0.5 h-4 w-4 shrink-0 text-neutral-900"
+              strokeWidth={1.75}
+            />
             <div>
-              <label htmlFor="min-delay" className="label-base">
-                Jeda Minimum (Detik)
-              </label>
-              <input
-                id="min-delay"
-                type="number"
-                min={5}
-                max={3600}
-                disabled={loading}
-                value={minDelaySec}
-                onChange={(e) => setMinDelaySec(Number(e.target.value))}
-                className="input-base"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="max-delay" className="label-base">
-                Jeda Maksimum (Detik)
-              </label>
-              <input
-                id="max-delay"
-                type="number"
-                min={5}
-                max={7200}
-                disabled={loading}
-                value={maxDelaySec}
-                onChange={(e) => setMaxDelaySec(Number(e.target.value))}
-                className="input-base"
-              />
+              <h2 className="text-sm font-semibold text-neutral-900">
+                Ritme &amp; Gelombang Acak
+              </h2>
+              <p className="text-xs text-neutral-500">
+                Setiap siklus akan mengocok target aksi acak (burst), memberi jeda acak antar-aksi, lalu beristirahat secara acak sebelum gelombang berikutnya.
+              </p>
             </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <span className="label-base block">
+                Like per Gelombang (Min – Max)
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="burst-likes-min"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Minimum
+                  </label>
+                  <input
+                    id="burst-likes-min"
+                    type="number"
+                    min={0}
+                    max={500}
+                    disabled={loading}
+                    value={burstLikesMin}
+                    onChange={(e) => setBurstLikesMin(Number(e.target.value))}
+                    className="input-base"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="burst-likes-max"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Maksimum
+                  </label>
+                  <input
+                    id="burst-likes-max"
+                    type="number"
+                    min={0}
+                    max={500}
+                    disabled={loading}
+                    value={burstLikesMax}
+                    onChange={(e) => setBurstLikesMax(Number(e.target.value))}
+                    className="input-base"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="label-base block">
+                Komentar per Gelombang (Min – Max)
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="burst-comments-min"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Minimum
+                  </label>
+                  <input
+                    id="burst-comments-min"
+                    type="number"
+                    min={0}
+                    max={200}
+                    disabled={loading}
+                    value={burstCommentsMin}
+                    onChange={(e) =>
+                      setBurstCommentsMin(Number(e.target.value))
+                    }
+                    className="input-base"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="burst-comments-max"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Maksimum
+                  </label>
+                  <input
+                    id="burst-comments-max"
+                    type="number"
+                    min={0}
+                    max={200}
+                    disabled={loading}
+                    value={burstCommentsMax}
+                    onChange={(e) =>
+                      setBurstCommentsMax(Number(e.target.value))
+                    }
+                    className="input-base"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="label-base block">
+                Jeda Antar-Aksi dalam detik (Min – Max)
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="action-delay-min"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Minimum (dtk)
+                  </label>
+                  <input
+                    id="action-delay-min"
+                    type="number"
+                    min={0}
+                    max={3600}
+                    disabled={loading}
+                    value={actionDelayMinSec}
+                    onChange={(e) =>
+                      setActionDelayMinSec(Number(e.target.value))
+                    }
+                    className="input-base"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="action-delay-max"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Maksimum (dtk)
+                  </label>
+                  <input
+                    id="action-delay-max"
+                    type="number"
+                    min={0}
+                    max={7200}
+                    disabled={loading}
+                    value={actionDelayMaxSec}
+                    onChange={(e) =>
+                      setActionDelayMaxSec(Number(e.target.value))
+                    }
+                    className="input-base"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="label-base block">
+                Istirahat Antar-Gelombang dalam menit (Min – Max)
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="cooldown-min"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Minimum (mnt)
+                  </label>
+                  <input
+                    id="cooldown-min"
+                    type="number"
+                    min={0}
+                    max={1440}
+                    disabled={loading}
+                    value={cooldownMinMinutes}
+                    onChange={(e) =>
+                      setCooldownMinMinutes(Number(e.target.value))
+                    }
+                    className="input-base"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="cooldown-max"
+                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                  >
+                    Maksimum (mnt)
+                  </label>
+                  <input
+                    id="cooldown-max"
+                    type="number"
+                    min={0}
+                    max={1440}
+                    disabled={loading}
+                    value={cooldownMaxMinutes}
+                    onChange={(e) =>
+                      setCooldownMaxMinutes(Number(e.target.value))
+                    }
+                    className="input-base"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {rhythmRisk.isTooFast && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                strokeWidth={1.75}
+              />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  Peringatan ritme terlalu cepat (berisiko memicu checkpoint Facebook):
+                </p>
+                <ul className="list-disc space-y-0.5 pl-4 text-amber-800">
+                  {rhythmRisk.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+                <p className="text-[11px] text-amber-700">
+                  Pengaturan ini tetap bisa disimpan, namun disarankan menjaga jeda minimal 8 detik dan kecepatan puncak di bawah 5 like + 2 komentar per menit.
+                </p>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Blacklist Keywords */}
