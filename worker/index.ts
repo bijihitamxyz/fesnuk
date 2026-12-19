@@ -298,7 +298,28 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
 
     await sleep(randomInt(3000, 5000));
 
+    const loggedEvalErrors = new Set<string>();
+    const recordEvalErrorWarn = (
+      contextLabel: string,
+      evalError?: string | null,
+      postUrl?: string
+    ): void => {
+      const clean = evalError?.trim();
+      if (!clean) return;
+      const key = `${contextLabel}|${clean}`;
+      if (loggedEvalErrors.has(key)) return;
+      loggedEvalErrors.add(key);
+      appendActivityLog({
+        level: "WARN",
+        message: `Kesalahan evaluasi DOM (${contextLabel}): evalError=${JSON.stringify(clean)}`,
+        postUrl,
+      });
+    };
+
     const initialCheck = await detectCheckpointOrRestriction(page);
+    if (initialCheck.evalError) {
+      recordEvalErrorWarn("checkpoint-awal", initialCheck.evalError);
+    }
     if (initialCheck.detected) {
       await triggerCheckpointEmergencyStop(
         page,
@@ -310,6 +331,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     const seenInMemory = new Set<string>();
     const detectedPostUrls = new Set<string>();
     let bestExtractionDiag: FeedRejectionStats | null = null;
+    const extractEvalErrors: string[] = [];
     let actionsCompletedThisCycle = 0;
     let cycleLikes = 0;
     let cycleComments = 0;
@@ -351,6 +373,9 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       }
 
       const preScrollCheck = await detectCheckpointOrRestriction(page);
+      if (preScrollCheck.evalError) {
+        recordEvalErrorWarn("checkpoint-scroll", preScrollCheck.evalError);
+      }
       if (preScrollCheck.detected) {
         await triggerCheckpointEmergencyStop(
           page,
@@ -360,13 +385,17 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       }
 
       const posts = await extractVisibleFeedPosts(page, (diag) => {
+        if (diag.evalError && !extractEvalErrors.includes(diag.evalError)) {
+          extractEvalErrors.push(diag.evalError);
+        }
         if (
           !bestExtractionDiag ||
           diag.totalCandidates > bestExtractionDiag.totalCandidates ||
           (diag.totalCandidates === bestExtractionDiag.totalCandidates &&
             (diag.bottomUpLikeBtns > bestExtractionDiag.bottomUpLikeBtns ||
               diag.firstArticleButtonLabels.length >
-                bestExtractionDiag.firstArticleButtonLabels.length))
+                bestExtractionDiag.firstArticleButtonLabels.length ||
+              (Boolean(diag.evalError) && !bestExtractionDiag.evalError)))
         ) {
           bestExtractionDiag = diag;
         }
@@ -448,6 +477,9 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
 
           // Checkpoint check strictly before performing interaction
           const preActionCheck = await detectCheckpointOrRestriction(page);
+          if (preActionCheck.evalError) {
+            recordEvalErrorWarn("checkpoint-aksi", preActionCheck.evalError, post.postUrl);
+          }
           if (preActionCheck.detected) {
             await triggerCheckpointEmergencyStop(
               page,
@@ -508,6 +540,10 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
             latestAccount.fbLanguage
           );
 
+          if (likeResult.evalError) {
+            recordEvalErrorWarn("like-button", likeResult.evalError, post.postUrl);
+          }
+
           if (likeResult.alreadyLiked || !likeResult.liked) {
             cycleSkipped += 1;
             continue;
@@ -520,6 +556,13 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
             await sleep(randomInt(1200, 2600));
 
             const preCommentCheck = await detectCheckpointOrRestriction(page);
+            if (preCommentCheck.evalError) {
+              recordEvalErrorWarn(
+                "checkpoint-komentar",
+                preCommentCheck.evalError,
+                post.postUrl
+              );
+            }
             if (preCommentCheck.detected) {
               await triggerCheckpointEmergencyStop(
                 page,
@@ -645,9 +688,24 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
         mainDiag.mainTextPreview || ""
       );
 
+      const allEvalErrors = Array.from(
+        new Set(
+          [
+            mainDiag.evalError,
+            domStats.rejectionSummary.evalError,
+            cycleDiag?.evalError,
+            ...extractEvalErrors,
+          ].filter((msg): msg is string => Boolean(msg && msg.trim()))
+        )
+      );
+      const formattedEvalError =
+        allEvalErrors.length > 0
+          ? JSON.stringify(allEvalErrors.join(" ; "))
+          : "none";
+
       appendActivityLog({
         level: "WARN",
-        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | hasMain=${String(mainDiag.hasMain)} | bottomUpLikeBtns=${mainDiag.bottomUpLikeBtns} (maxSiklus=${Math.max(mainDiag.bottomUpLikeBtns, cycleDiag?.bottomUpLikeBtns ?? 0)}) | Kandidat DOM mentah=${domStats.totalUnique} (bottomUp=${domStats.bySelector.bottomUp}, posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}) | Alasan penolakan kandidat (total=${rejectionStats.totalCandidates}, diterima=${rejectionStats.accepted}): rejectedNested=${rejectionStats.rejectedNested}, rejectedComment=${rejectionStats.rejectedComment}, rejectedSmall=${rejectionStats.rejectedSmall}, rejectedSponsored=${rejectionStats.rejectedSponsored}, rejectedNoLikeBtn=${rejectionStats.rejectedNoLikeBtn}, rejectedNoUrl=${rejectionStats.rejectedNoUrl} | [role="main"] aria-label tombol (${mainDiag.mainButtonAriaLabels.length}): [${formattedMainAriaLabels}] | [role="main"] data-ad-rendering-role (${mainDiag.mainAdRenderingRoles.length}): [${formattedMainAdRoles}] | [role="main"] teks awal (120 char): ${formattedMainTextPreview} | Sample aria-label tombol article#1: [${formattedSampleLabels}].`,
+        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | hasMain=${String(mainDiag.hasMain)} | evalError=${formattedEvalError} | bottomUpLikeBtns=${mainDiag.bottomUpLikeBtns} (maxSiklus=${Math.max(mainDiag.bottomUpLikeBtns, cycleDiag?.bottomUpLikeBtns ?? 0)}) | Kandidat DOM mentah=${domStats.totalUnique} (bottomUp=${domStats.bySelector.bottomUp}, posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}) | Alasan penolakan kandidat (total=${rejectionStats.totalCandidates}, diterima=${rejectionStats.accepted}): rejectedNested=${rejectionStats.rejectedNested}, rejectedComment=${rejectionStats.rejectedComment}, rejectedSmall=${rejectionStats.rejectedSmall}, rejectedSponsored=${rejectionStats.rejectedSponsored}, rejectedNoLikeBtn=${rejectionStats.rejectedNoLikeBtn}, rejectedNoUrl=${rejectionStats.rejectedNoUrl} | [role="main"] aria-label tombol (${mainDiag.mainButtonAriaLabels.length}): [${formattedMainAriaLabels}] | [role="main"] data-ad-rendering-role (${mainDiag.mainAdRenderingRoles.length}): [${formattedMainAdRoles}] | [role="main"] teks awal (120 char): ${formattedMainTextPreview} | Sample aria-label tombol article#1: [${formattedSampleLabels}].`,
         screenshotPath: debugScreenshotPath,
       });
     }
