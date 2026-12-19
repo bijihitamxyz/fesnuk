@@ -13,6 +13,18 @@ export interface ExtractedFeedPost {
   isAlreadyLiked: boolean;
 }
 
+export interface FeedRejectionStats {
+  totalCandidates: number;
+  accepted: number;
+  rejectedNested: number;
+  rejectedComment: number;
+  rejectedSmall: number;
+  rejectedSponsored: number;
+  rejectedNoLikeBtn: number;
+  rejectedNoUrl: number;
+  firstArticleButtonLabels: string[];
+}
+
 export interface FeedDomCandidateStats {
   totalUnique: number;
   bySelector: {
@@ -21,6 +33,7 @@ export interface FeedDomCandidateStats {
     feedDirectChild: number;
     roleArticle: number;
   };
+  rejectionSummary: FeedRejectionStats;
 }
 
 export const FEED_CARD_CANDIDATE_SELECTORS = [
@@ -177,6 +190,13 @@ const ALREADY_LIKED_EXACT_LABELS: readonly string[] = [
   "unlike",
 ];
 
+export interface LikeButtonDescriptor {
+  ariaLabel: string;
+  innerText: string;
+  ariaPressed: string | null;
+  hasLikeRenderingRole?: boolean;
+}
+
 export function isCommentOrReplyLabel(ariaLabel: string): boolean {
   const normalized = ariaLabel.trim().toLowerCase();
   if (!normalized) return false;
@@ -186,18 +206,26 @@ export function isCommentOrReplyLabel(ariaLabel: string): boolean {
   );
 }
 
-export function classifyLikeButtonState(input: {
-  ariaLabel: string;
-  innerText: string;
-  ariaPressed: string | null;
-}): "unliked" | "already_liked" | "none" {
+export function classifyLikeButtonState(
+  input: LikeButtonDescriptor
+): "unliked" | "already_liked" | "none" {
   const label = input.ariaLabel.trim().toLowerCase();
-  const text = input.innerText.trim().toLowerCase();
+  const text = input.innerText.replace(/\s+/g, " ").trim().toLowerCase();
   const pressed = (input.ariaPressed || "").trim().toLowerCase();
+  const hasRoleAttr = Boolean(input.hasLikeRenderingRole);
 
+  // Exclude non-Like action buttons (and comment-like labels such as "Like comment")
+  if (
+    /\b(comment|komentar|share|bagikan|send|kirim)\b/i.test(label)
+  ) {
+    return "none";
+  }
+
+  // Already-liked states via explicit aria-label / text
   if (
     ALREADY_LIKED_EXACT_LABELS.includes(label) ||
     ALREADY_LIKED_EXACT_LABELS.includes(text) ||
+    /\b(remove like|unlike|batal suka|hapus suka)\b/i.test(label) ||
     /^(batal|hapus|remove)\s+(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
       label
     )
@@ -205,27 +233,27 @@ export function classifyLikeButtonState(input: {
     return "already_liked";
   }
 
-  const isLikeOrReactionText =
-    label === "suka" ||
+  const isLikeAriaLabel =
     label === "like" ||
-    text === "suka" ||
-    text === "like" ||
-    /^(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
-      label
-    );
+    label === "suka" ||
+    label === "change like reaction" ||
+    /^(like|suka)(?:\b|[\s:,(\d-]|$)/i.test(label);
 
-  if (pressed === "true" && isLikeOrReactionText) {
+  const isCleanLikeText = text === "like" || text === "suka";
+
+  const isOtherReactionAria =
+    label === "liked" ||
+    /^(super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(label);
+
+  if (
+    pressed === "true" &&
+    (hasRoleAttr || isLikeAriaLabel || isCleanLikeText || isOtherReactionAria)
+  ) {
     return "already_liked";
   }
 
-  if (pressed !== "true") {
-    if (
-      label === "suka" ||
-      label === "like" ||
-      (label === "" && (text === "suka" || text === "like"))
-    ) {
-      return "unliked";
-    }
+  if (pressed !== "true" && (hasRoleAttr || isLikeAriaLabel || isCleanLikeText)) {
+    return "unliked";
   }
 
   return "none";
@@ -267,9 +295,17 @@ export function cleanFacebookPostUrl(rawHref: string): string | null {
 
     const isPhotoPath = lowerPath.includes("/photo");
     const isPermalinkPath = lowerPath.includes("/permalink");
+    const isSharePostPath =
+      lowerPath.includes("/share/p/") ||
+      lowerPath.includes("/share/v/") ||
+      lowerPath.includes("/share/r/");
+    const isWatchVideoPath =
+      lowerPath.startsWith("/watch") && u.searchParams.has("v");
     const isPostLink =
       lowerPath.includes("/posts/") ||
       isPermalinkPath ||
+      isSharePostPath ||
+      isWatchVideoPath ||
       hasStoryFbid ||
       hasPfbid ||
       isPhotoPath ||
@@ -358,64 +394,45 @@ export function buildDeterministicFallbackPostId(
   return `fb-post://${digest}`;
 }
 
+const EMPTY_REJECTION_STATS: FeedRejectionStats = {
+  totalCandidates: 0,
+  accepted: 0,
+  rejectedNested: 0,
+  rejectedComment: 0,
+  rejectedSmall: 0,
+  rejectedSponsored: 0,
+  rejectedNoLikeBtn: 0,
+  rejectedNoUrl: 0,
+  firstArticleButtonLabels: [],
+};
+
 export async function inspectFeedDomCandidates(
   page: Page
 ): Promise<FeedDomCandidateStats> {
   return page
-    .evaluate((selectors) => {
-      const [posinsetSel, feedUnitSel, feedChildSel, articleSel] = selectors;
-      const posinsetEls = Array.from(document.querySelectorAll(posinsetSel));
-      const feedUnitEls = Array.from(document.querySelectorAll(feedUnitSel));
-      const feedChildEls = Array.from(document.querySelectorAll(feedChildSel));
-      const articleEls = Array.from(document.querySelectorAll(articleSel));
-
-      const unique = new Set<Element>([
-        ...posinsetEls,
-        ...feedUnitEls,
-        ...feedChildEls,
-        ...articleEls,
-      ]);
-
-      return {
-        totalUnique: unique.size,
-        bySelector: {
-          ariaPosinset: posinsetEls.length,
-          feedUnit: feedUnitEls.length,
-          feedDirectChild: feedChildEls.length,
-          roleArticle: articleEls.length,
-        },
-      };
-    }, [...FEED_CARD_CANDIDATE_SELECTORS])
-    .catch(() => ({
-      totalUnique: 0,
-      bySelector: {
-        ariaPosinset: 0,
-        feedUnit: 0,
-        feedDirectChild: 0,
-        roleArticle: 0,
-      },
-    }));
-}
-
-/**
- * Finds visible desktop feed post cards across resilient selectors,
- * deduplicating nested elements and verifying each card has a Like/Suka action button.
- */
-export async function extractVisibleFeedPosts(
-  page: Page
-): Promise<ExtractedFeedPost[]> {
-  // Query in priority order: most specific canonical post wrappers first,
-  // broad `div[role="feed"] > div` last so ancestor wrappers don't collapse multiple posts.
-  const prioritySelectors = [
-    'div[role="feed"] [aria-posinset]',
-    'div[data-pagelet^="FeedUnit"]',
-    'div[role="article"]',
-    'div[role="feed"] > div',
-  ];
-
-  const arrayHandle = await page
-    .evaluateHandle(
+    .evaluate(
       ({ selectors, alreadyLikedLabels }) => {
+        const [posinsetSel, feedUnitSel, feedChildSel, articleSel] = selectors;
+        const posinsetEls = Array.from(
+          document.querySelectorAll<HTMLElement>(posinsetSel)
+        );
+        const feedUnitEls = Array.from(
+          document.querySelectorAll<HTMLElement>(feedUnitSel)
+        );
+        const feedChildEls = Array.from(
+          document.querySelectorAll<HTMLElement>(feedChildSel)
+        );
+        const articleEls = Array.from(
+          document.querySelectorAll<HTMLElement>(articleSel)
+        );
+
+        const unique = new Set<HTMLElement>([
+          ...posinsetEls,
+          ...feedUnitEls,
+          ...feedChildEls,
+          ...articleEls,
+        ]);
+
         const isCommentLabel = (ariaLabel: string): boolean => {
           const normalized = ariaLabel.trim().toLowerCase();
           if (!normalized) return false;
@@ -427,14 +444,8 @@ export async function extractVisibleFeedPosts(
           );
         };
 
-        const isNestedCommentElement = (el: HTMLElement): boolean => {
+        const isCommentElement = (el: HTMLElement): boolean => {
           if (isCommentLabel(el.getAttribute("aria-label") || "")) {
-            return true;
-          }
-          if (
-            el.matches('[role="article"]') &&
-            el.parentElement?.closest('[role="article"]') !== null
-          ) {
             return true;
           }
           if (
@@ -446,6 +457,10 @@ export async function extractVisibleFeedPosts(
           }
           return false;
         };
+
+        const isNestedArticleElement = (el: HTMLElement): boolean =>
+          el.matches('[role="article"]') &&
+          el.parentElement?.closest('[role="article"]') !== null;
 
         const isInsideNestedComment = (
           node: HTMLElement,
@@ -467,20 +482,73 @@ export async function extractVisibleFeedPosts(
           return false;
         };
 
+        const isSponsoredCard = (card: HTMLElement): boolean => {
+          const ariaNodes = Array.from(
+            card.querySelectorAll<HTMLElement>("[aria-label]")
+          );
+          for (const n of ariaNodes) {
+            if (isInsideNestedComment(n, card)) continue;
+            const aria = (n.getAttribute("aria-label") || "")
+              .trim()
+              .toLowerCase();
+            if (/\b(bersponsor|sponsored)\b/i.test(aria)) {
+              return true;
+            }
+          }
+
+          const adLinks = Array.from(
+            card.querySelectorAll<HTMLAnchorElement>(
+              'a[href*="/ads/about"], a[href*="ad_id="]'
+            )
+          );
+          if (adLinks.some((a) => !isInsideNestedComment(a, card))) {
+            return true;
+          }
+
+          const headerNodes = Array.from(
+            card.querySelectorAll<HTMLElement>("a, span")
+          );
+          for (const n of headerNodes) {
+            if (isInsideNestedComment(n, card)) continue;
+            if (n.closest('div[data-ad-preview="message"]')) continue;
+            const txt = (n.innerText || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .toLowerCase();
+            if (txt === "sponsored" || txt === "bersponsor") {
+              return true;
+            }
+          }
+
+          const headText = (card.innerText || "").slice(0, 350);
+          return /^(?:bersponsor|sponsored)(?:\s*[·•\-].*)?$/im.test(headText);
+        };
+
         const classifyButton = (
           btn: HTMLElement
         ): "unliked" | "already_liked" | "none" => {
           const label = (btn.getAttribute("aria-label") || "")
             .trim()
             .toLowerCase();
-          const text = (btn.innerText || "").trim().toLowerCase();
+          const text = (btn.innerText || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase();
           const pressed = (btn.getAttribute("aria-pressed") || "")
             .trim()
             .toLowerCase();
+          const hasRoleAttr =
+            btn.getAttribute("data-ad-rendering-role") === "like_button" ||
+            btn.querySelector('[data-ad-rendering-role="like_button"]') !== null;
+
+          if (/\b(comment|komentar|share|bagikan|send|kirim)\b/i.test(label)) {
+            return "none";
+          }
 
           if (
             alreadyLikedLabels.includes(label) ||
             alreadyLikedLabels.includes(text) ||
+            /\b(remove like|unlike|batal suka|hapus suka)\b/i.test(label) ||
             /^(batal|hapus|remove)\s+(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
               label
             )
@@ -488,27 +556,33 @@ export async function extractVisibleFeedPosts(
             return "already_liked";
           }
 
-          const isLikeOrReaction =
-            label === "suka" ||
+          const isLikeAriaLabel =
             label === "like" ||
-            text === "suka" ||
-            text === "like" ||
-            /^(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
+            label === "suka" ||
+            label === "change like reaction" ||
+            /^(like|suka)(?:\b|[\s:,(\d-]|$)/i.test(label);
+          const isCleanLikeText = text === "like" || text === "suka";
+          const isOtherReactionAria =
+            label === "liked" ||
+            /^(super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
               label
             );
 
-          if (pressed === "true" && isLikeOrReaction) {
+          if (
+            pressed === "true" &&
+            (hasRoleAttr ||
+              isLikeAriaLabel ||
+              isCleanLikeText ||
+              isOtherReactionAria)
+          ) {
             return "already_liked";
           }
 
-          if (pressed !== "true") {
-            if (
-              label === "suka" ||
-              label === "like" ||
-              (label === "" && (text === "suka" || text === "like"))
-            ) {
-              return "unliked";
-            }
+          if (
+            pressed !== "true" &&
+            (hasRoleAttr || isLikeAriaLabel || isCleanLikeText)
+          ) {
+            return "unliked";
           }
 
           return "none";
@@ -516,12 +590,12 @@ export async function extractVisibleFeedPosts(
 
         const hasPostLikeActionButton = (card: HTMLElement): boolean => {
           const buttons = Array.from(
-            card.querySelectorAll<HTMLElement>('[role="button"], button')
+            card.querySelectorAll<HTMLElement>(
+              'div[role="button"], span[role="button"], button'
+            )
           );
           for (const btn of buttons) {
             if (isInsideNestedComment(btn, card)) continue;
-            const rect = btn.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) continue;
             if (classifyButton(btn) !== "none") {
               return true;
             }
@@ -529,6 +603,398 @@ export async function extractVisibleFeedPosts(
           return false;
         };
 
+        const collectButtonSamples = (card: HTMLElement): string[] => {
+          const samples: string[] = [];
+          const seen = new Set<string>();
+          const buttons = Array.from(
+            card.querySelectorAll<HTMLElement>(
+              'div[role="button"], span[role="button"], button'
+            )
+          );
+          for (const btn of buttons) {
+            if (isInsideNestedComment(btn, card)) continue;
+            const aria = (btn.getAttribute("aria-label") || "").trim();
+            const roleAttr =
+              btn.getAttribute("data-ad-rendering-role") ||
+              btn
+                .querySelector<HTMLElement>("[data-ad-rendering-role]")
+                ?.getAttribute("data-ad-rendering-role") ||
+              "";
+            const text = (btn.innerText || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 24);
+            let entry = "";
+            if (aria) {
+              entry = roleAttr ? `${aria} [role=${roleAttr}]` : aria;
+            } else if (roleAttr || text) {
+              entry = `(no-aria${roleAttr ? ` role=${roleAttr}` : ""}${text ? ` text="${text}"` : ""})`;
+            }
+            if (entry && !seen.has(entry)) {
+              seen.add(entry);
+              samples.push(entry);
+              if (samples.length >= 12) break;
+            }
+          }
+          return samples;
+        };
+
+        const firstSampleArticle =
+          articleEls.find(
+            (el) => !isCommentElement(el) && !isNestedArticleElement(el)
+          ) ?? articleEls[0];
+
+        const rejectionSummary = {
+          totalCandidates: 0,
+          accepted: 0,
+          rejectedNested: 0,
+          rejectedComment: 0,
+          rejectedSmall: 0,
+          rejectedSponsored: 0,
+          rejectedNoLikeBtn: 0,
+          rejectedNoUrl: 0,
+          firstArticleButtonLabels: firstSampleArticle
+            ? collectButtonSamples(firstSampleArticle)
+            : [],
+        };
+
+        const priorityOrder = [
+          posinsetEls,
+          feedUnitEls,
+          articleEls,
+          feedChildEls,
+        ];
+        const seen = new Set<HTMLElement>();
+        const accepted: HTMLElement[] = [];
+
+        for (const list of priorityOrder) {
+          for (const el of list) {
+            if (seen.has(el)) continue;
+            seen.add(el);
+            rejectionSummary.totalCandidates += 1;
+
+            if (isCommentElement(el)) {
+              rejectionSummary.rejectedComment += 1;
+              continue;
+            }
+
+            if (
+              isNestedArticleElement(el) ||
+              accepted.some(
+                (existing) => existing.contains(el) || el.contains(existing)
+              )
+            ) {
+              rejectionSummary.rejectedNested += 1;
+              continue;
+            }
+
+            const rect = el.getBoundingClientRect();
+            if (rect.height < 80 || rect.width < 180) {
+              rejectionSummary.rejectedSmall += 1;
+              continue;
+            }
+
+            if (isSponsoredCard(el)) {
+              rejectionSummary.rejectedSponsored += 1;
+              continue;
+            }
+
+            if (!hasPostLikeActionButton(el)) {
+              rejectionSummary.rejectedNoLikeBtn += 1;
+              continue;
+            }
+
+            const hasAnyIdentity =
+              (el.innerText || "").trim().length > 0 ||
+              el.querySelector("a[href], img, video") !== null;
+            if (!hasAnyIdentity) {
+              rejectionSummary.rejectedNoUrl += 1;
+              continue;
+            }
+
+            accepted.push(el);
+            rejectionSummary.accepted += 1;
+          }
+        }
+
+        return {
+          totalUnique: unique.size,
+          bySelector: {
+            ariaPosinset: posinsetEls.length,
+            feedUnit: feedUnitEls.length,
+            feedDirectChild: feedChildEls.length,
+            roleArticle: articleEls.length,
+          },
+          rejectionSummary,
+        };
+      },
+      {
+        selectors: [...FEED_CARD_CANDIDATE_SELECTORS],
+        alreadyLikedLabels: [...ALREADY_LIKED_EXACT_LABELS],
+      }
+    )
+    .catch(() => ({
+      totalUnique: 0,
+      bySelector: {
+        ariaPosinset: 0,
+        feedUnit: 0,
+        feedDirectChild: 0,
+        roleArticle: 0,
+      },
+      rejectionSummary: { ...EMPTY_REJECTION_STATS, firstArticleButtonLabels: [] },
+    }));
+}
+
+/**
+ * Finds desktop feed post cards across resilient selectors,
+ * deduplicating nested elements, skipping ads and comments,
+ * and verifying each card has a Like/Suka action button in the DOM.
+ */
+export async function extractVisibleFeedPosts(
+  page: Page,
+  onDiagnostics?: (stats: FeedRejectionStats) => void
+): Promise<ExtractedFeedPost[]> {
+  // Query in priority order: most specific canonical post wrappers first,
+  // broad `div[role="feed"] > div` last so ancestor wrappers don't collapse multiple posts.
+  const prioritySelectors = [
+    'div[role="feed"] [aria-posinset]',
+    'div[data-pagelet^="FeedUnit"]',
+    'div[role="article"]',
+    'div[role="feed"] > div',
+  ];
+
+  const evalHandle = await page
+    .evaluateHandle(
+      ({ selectors, alreadyLikedLabels }) => {
+        const isCommentLabel = (ariaLabel: string): boolean => {
+          const normalized = ariaLabel.trim().toLowerCase();
+          if (!normalized) return false;
+          return (
+            /^(komentar|balasan|comment|reply)\b/i.test(normalized) ||
+            /\b(komentar oleh|balasan oleh|comment by|reply by)\b/i.test(
+              normalized
+            )
+          );
+        };
+
+        const isCommentElement = (el: HTMLElement): boolean => {
+          if (isCommentLabel(el.getAttribute("aria-label") || "")) {
+            return true;
+          }
+          if (
+            el.matches('[role="article"]') &&
+            el.parentElement?.closest("ul, li") !== null &&
+            el.closest('[role="feed"]') !== null
+          ) {
+            return true;
+          }
+          return false;
+        };
+
+        const isNestedArticleElement = (el: HTMLElement): boolean =>
+          el.matches('[role="article"]') &&
+          el.parentElement?.closest('[role="article"]') !== null;
+
+        const isInsideNestedComment = (
+          node: HTMLElement,
+          rootCard: HTMLElement
+        ): boolean => {
+          let cur: HTMLElement | null = node.parentElement;
+          while (cur && cur !== rootCard) {
+            if (isCommentLabel(cur.getAttribute("aria-label") || "")) {
+              return true;
+            }
+            if (
+              cur.getAttribute("role") === "article" &&
+              cur.parentElement?.closest('[role="article"]') !== null
+            ) {
+              return true;
+            }
+            cur = cur.parentElement;
+          }
+          return false;
+        };
+
+        const isSponsoredCard = (card: HTMLElement): boolean => {
+          const ariaNodes = Array.from(
+            card.querySelectorAll<HTMLElement>("[aria-label]")
+          );
+          for (const n of ariaNodes) {
+            if (isInsideNestedComment(n, card)) continue;
+            const aria = (n.getAttribute("aria-label") || "")
+              .trim()
+              .toLowerCase();
+            if (/\b(bersponsor|sponsored)\b/i.test(aria)) {
+              return true;
+            }
+          }
+
+          const adLinks = Array.from(
+            card.querySelectorAll<HTMLAnchorElement>(
+              'a[href*="/ads/about"], a[href*="ad_id="]'
+            )
+          );
+          if (adLinks.some((a) => !isInsideNestedComment(a, card))) {
+            return true;
+          }
+
+          const headerNodes = Array.from(
+            card.querySelectorAll<HTMLElement>("a, span")
+          );
+          for (const n of headerNodes) {
+            if (isInsideNestedComment(n, card)) continue;
+            if (n.closest('div[data-ad-preview="message"]')) continue;
+            const txt = (n.innerText || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .toLowerCase();
+            if (txt === "sponsored" || txt === "bersponsor") {
+              return true;
+            }
+          }
+
+          const headText = (card.innerText || "").slice(0, 350);
+          return /^(?:bersponsor|sponsored)(?:\s*[·•\-].*)?$/im.test(headText);
+        };
+
+        const classifyButton = (
+          btn: HTMLElement
+        ): "unliked" | "already_liked" | "none" => {
+          const label = (btn.getAttribute("aria-label") || "")
+            .trim()
+            .toLowerCase();
+          const text = (btn.innerText || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase();
+          const pressed = (btn.getAttribute("aria-pressed") || "")
+            .trim()
+            .toLowerCase();
+          const hasRoleAttr =
+            btn.getAttribute("data-ad-rendering-role") === "like_button" ||
+            btn.querySelector('[data-ad-rendering-role="like_button"]') !== null;
+
+          if (/\b(comment|komentar|share|bagikan|send|kirim)\b/i.test(label)) {
+            return "none";
+          }
+
+          if (
+            alreadyLikedLabels.includes(label) ||
+            alreadyLikedLabels.includes(text) ||
+            /\b(remove like|unlike|batal suka|hapus suka)\b/i.test(label) ||
+            /^(batal|hapus|remove)\s+(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
+              label
+            )
+          ) {
+            return "already_liked";
+          }
+
+          const isLikeAriaLabel =
+            label === "like" ||
+            label === "suka" ||
+            label === "change like reaction" ||
+            /^(like|suka)(?:\b|[\s:,(\d-]|$)/i.test(label);
+          const isCleanLikeText = text === "like" || text === "suka";
+          const isOtherReactionAria =
+            label === "liked" ||
+            /^(super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
+              label
+            );
+
+          if (
+            pressed === "true" &&
+            (hasRoleAttr ||
+              isLikeAriaLabel ||
+              isCleanLikeText ||
+              isOtherReactionAria)
+          ) {
+            return "already_liked";
+          }
+
+          if (
+            pressed !== "true" &&
+            (hasRoleAttr || isLikeAriaLabel || isCleanLikeText)
+          ) {
+            return "unliked";
+          }
+
+          return "none";
+        };
+
+        const hasPostLikeActionButton = (card: HTMLElement): boolean => {
+          const buttons = Array.from(
+            card.querySelectorAll<HTMLElement>(
+              'div[role="button"], span[role="button"], button'
+            )
+          );
+          for (const btn of buttons) {
+            if (isInsideNestedComment(btn, card)) continue;
+            if (classifyButton(btn) !== "none") {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        const collectButtonSamples = (card: HTMLElement): string[] => {
+          const samples: string[] = [];
+          const seen = new Set<string>();
+          const buttons = Array.from(
+            card.querySelectorAll<HTMLElement>(
+              'div[role="button"], span[role="button"], button'
+            )
+          );
+          for (const btn of buttons) {
+            if (isInsideNestedComment(btn, card)) continue;
+            const aria = (btn.getAttribute("aria-label") || "").trim();
+            const roleAttr =
+              btn.getAttribute("data-ad-rendering-role") ||
+              btn
+                .querySelector<HTMLElement>("[data-ad-rendering-role]")
+                ?.getAttribute("data-ad-rendering-role") ||
+              "";
+            const text = (btn.innerText || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 24);
+            let entry = "";
+            if (aria) {
+              entry = roleAttr ? `${aria} [role=${roleAttr}]` : aria;
+            } else if (roleAttr || text) {
+              entry = `(no-aria${roleAttr ? ` role=${roleAttr}` : ""}${text ? ` text="${text}"` : ""})`;
+            }
+            if (entry && !seen.has(entry)) {
+              seen.add(entry);
+              samples.push(entry);
+              if (samples.length >= 12) break;
+            }
+          }
+          return samples;
+        };
+
+        const articleNodes = Array.from(
+          document.querySelectorAll<HTMLElement>('div[role="article"]')
+        );
+        const firstSampleArticle =
+          articleNodes.find(
+            (el) => !isCommentElement(el) && !isNestedArticleElement(el)
+          ) ?? articleNodes[0];
+
+        const diagnostics = {
+          totalCandidates: 0,
+          accepted: 0,
+          rejectedNested: 0,
+          rejectedComment: 0,
+          rejectedSmall: 0,
+          rejectedSponsored: 0,
+          rejectedNoLikeBtn: 0,
+          rejectedNoUrl: 0,
+          firstArticleButtonLabels: firstSampleArticle
+            ? collectButtonSamples(firstSampleArticle)
+            : [],
+        };
+
+        const seenElements = new Set<HTMLElement>();
         const accepted: HTMLElement[] = [];
 
         for (const selector of selectors) {
@@ -536,24 +1002,40 @@ export async function extractVisibleFeedPosts(
             document.querySelectorAll<HTMLElement>(selector)
           );
           for (const el of nodes) {
-            if (isNestedCommentElement(el)) continue;
+            if (seenElements.has(el)) continue;
+            seenElements.add(el);
+            diagnostics.totalCandidates += 1;
 
-            const rect = el.getBoundingClientRect();
-            if (rect.height <= 120 || rect.width <= 200) continue;
-
-            // Avoid double-counting overlapping ancestors/descendants across tiers
-            if (
-              accepted.some(
-                (existing) =>
-                  existing === el ||
-                  existing.contains(el) ||
-                  el.contains(existing)
-              )
-            ) {
+            if (isCommentElement(el)) {
+              diagnostics.rejectedComment += 1;
               continue;
             }
 
-            if (!hasPostLikeActionButton(el)) continue;
+            if (
+              isNestedArticleElement(el) ||
+              accepted.some(
+                (existing) => existing.contains(el) || el.contains(existing)
+              )
+            ) {
+              diagnostics.rejectedNested += 1;
+              continue;
+            }
+
+            const rect = el.getBoundingClientRect();
+            if (rect.height < 80 || rect.width < 180) {
+              diagnostics.rejectedSmall += 1;
+              continue;
+            }
+
+            if (isSponsoredCard(el)) {
+              diagnostics.rejectedSponsored += 1;
+              continue;
+            }
+
+            if (!hasPostLikeActionButton(el)) {
+              diagnostics.rejectedNoLikeBtn += 1;
+              continue;
+            }
 
             accepted.push(el);
           }
@@ -568,7 +1050,7 @@ export async function extractVisibleFeedPosts(
           return 0;
         });
 
-        return accepted;
+        return { accepted, diagnostics };
       },
       {
         selectors: prioritySelectors,
@@ -577,11 +1059,36 @@ export async function extractVisibleFeedPosts(
     )
     .catch(() => null);
 
-  if (!arrayHandle) return [];
+  if (!evalHandle) {
+    onDiagnostics?.({ ...EMPTY_REJECTION_STATS, firstArticleButtonLabels: [] });
+    return [];
+  }
 
-  const properties = await arrayHandle.getProperties().catch(() => null);
-  await arrayHandle.dispose().catch(() => undefined);
-  if (!properties) return [];
+  const acceptedProp = await evalHandle.getProperty("accepted").catch(() => null);
+  const diagProp = await evalHandle.getProperty("diagnostics").catch(() => null);
+  const diagnostics: FeedRejectionStats = diagProp
+    ? ((await diagProp.jsonValue().catch(() => null)) as FeedRejectionStats | null) ?? {
+        ...EMPTY_REJECTION_STATS,
+        firstArticleButtonLabels: [],
+      }
+    : { ...EMPTY_REJECTION_STATS, firstArticleButtonLabels: [] };
+
+  if (diagProp) {
+    await diagProp.dispose().catch(() => undefined);
+  }
+
+  const properties = acceptedProp
+    ? await acceptedProp.getProperties().catch(() => null)
+    : null;
+  if (acceptedProp) {
+    await acceptedProp.dispose().catch(() => undefined);
+  }
+  await evalHandle.dispose().catch(() => undefined);
+
+  if (!properties) {
+    onDiagnostics?.(diagnostics);
+    return [];
+  }
 
   const indexedHandles: Array<{
     index: number;
@@ -691,28 +1198,43 @@ export async function extractVisibleFeedPosts(
 
         // Extract author name from heading or strong link outside comments
         let author = "";
+        const ignoredAuthorLabels = new Set([
+          "bersponsor",
+          "sponsored",
+          "ikuti",
+          "follow",
+          "lihat selengkapnya",
+          "see more",
+          "like",
+          "suka",
+          "comment",
+          "komentar",
+          "share",
+          "bagikan",
+          "send",
+          "kirim",
+        ]);
         const authorCandidates = Array.from(
           el.querySelectorAll<HTMLElement>(
-            "h2 a, h3 a, h4 a, h2, h3, h4, strong a, a[role='link'] strong, span strong"
+            "h2 a, h3 a, h4 a, h2, h3, h4, strong a, a[role='link'] strong, span strong, a[role='link']"
           )
         );
         for (const node of authorCandidates) {
           if (isInsideNestedComment(node)) continue;
-          const candidateText = (node.innerText || "")
+          const rawText = (node.innerText || "")
             .replace(/\s+/g, " ")
             .trim();
-          const lower = candidateText.toLowerCase();
+          const cleanedText = rawText
+            .replace(/(?:\s*[·•]\s*(?:follow|ikuti))+$/i, "")
+            .trim();
+          const lower = cleanedText.toLowerCase();
           if (
-            candidateText.length >= 2 &&
-            candidateText.length <= 100 &&
-            lower !== "bersponsor" &&
-            lower !== "sponsored" &&
-            lower !== "ikuti" &&
-            lower !== "follow" &&
-            lower !== "lihat selengkapnya" &&
-            lower !== "see more"
+            cleanedText.length >= 2 &&
+            cleanedText.length <= 100 &&
+            !ignoredAuthorLabels.has(lower) &&
+            !/^\d+\s*[smhdwj]?$/i.test(lower)
           ) {
-            author = candidateText;
+            author = cleanedText;
             break;
           }
         }
@@ -728,35 +1250,78 @@ export async function extractVisibleFeedPosts(
           .filter((txt) => txt.length >= 4);
 
         const fullInnerText = (el.innerText || "").trim();
-        const ariaTexts = Array.from(
-          el.querySelectorAll<HTMLElement>("[aria-label]")
-        )
-          .filter((n) => !isInsideNestedComment(n))
-          .map((n) => n.getAttribute("aria-label") || "")
-          .join(" ");
 
-        const combinedLower = `${fullInnerText.slice(0, 800)} ${ariaTexts}`.toLowerCase();
-        const isSponsored = /\b(bersponsor|sponsored)\b/i.test(combinedLower);
+        let isSponsored = false;
+        const ariaNodes = Array.from(
+          el.querySelectorAll<HTMLElement>("[aria-label]")
+        );
+        for (const n of ariaNodes) {
+          if (isInsideNestedComment(n)) continue;
+          const aria = (n.getAttribute("aria-label") || "")
+            .trim()
+            .toLowerCase();
+          if (/\b(bersponsor|sponsored)\b/i.test(aria)) {
+            isSponsored = true;
+            break;
+          }
+        }
+        if (!isSponsored) {
+          const adLinks = Array.from(
+            el.querySelectorAll<HTMLAnchorElement>(
+              'a[href*="/ads/about"], a[href*="ad_id="]'
+            )
+          );
+          if (adLinks.some((a) => !isInsideNestedComment(a))) {
+            isSponsored = true;
+          }
+        }
+        if (!isSponsored) {
+          const headerNodes = Array.from(
+            el.querySelectorAll<HTMLElement>("a, span")
+          );
+          for (const n of headerNodes) {
+            if (isInsideNestedComment(n)) continue;
+            if (n.closest('div[data-ad-preview="message"]')) continue;
+            const txt = (n.innerText || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .toLowerCase();
+            if (txt === "sponsored" || txt === "bersponsor") {
+              isSponsored = true;
+              break;
+            }
+          }
+        }
+        if (!isSponsored) {
+          isSponsored = /^(?:bersponsor|sponsored)(?:\s*[·•\-].*)?$/im.test(
+            fullInnerText.slice(0, 350)
+          );
+        }
 
         const postText =
           dirAutoBlocks.length > 0
             ? Array.from(new Set(dirAutoBlocks)).join("\n").slice(0, 1500)
             : fullInnerText.slice(0, 1000);
 
-        // Media hint for captionless photo/video posts when permalink href is hidden
+        // Media / structural hint for captionless photo/video posts when permalink href is hidden
         let mediaHint = "";
         const images = Array.from(
           el.querySelectorAll<HTMLImageElement>("img")
         ).filter((img) => !isInsideNestedComment(img));
         for (const img of images) {
+          const src = img.getAttribute("src") || "";
+          if (/emoji\.php|\/images\/emoji/i.test(src)) continue;
           const rect = img.getBoundingClientRect();
-          if (rect.width < 120 || rect.height < 120) continue;
           const alt = (img.getAttribute("alt") || "").trim();
+          const isSubstantialImage =
+            (rect.width >= 100 && rect.height >= 100) ||
+            img.naturalWidth >= 100 ||
+            alt.length >= 4;
+          if (!isSubstantialImage) continue;
           if (alt.length >= 4) {
             mediaHint = alt.slice(0, 120);
             break;
           }
-          const src = img.getAttribute("src") || "";
           if (src) {
             try {
               const parsedSrc = new URL(src, "https://www.facebook.com");
@@ -768,26 +1333,70 @@ export async function extractVisibleFeedPosts(
           }
         }
 
-        // Detect whether this post card is already liked
+        if (!mediaHint) {
+          const videos = Array.from(
+            el.querySelectorAll<HTMLVideoElement>("video")
+          ).filter((v) => !isInsideNestedComment(v));
+          for (const vid of videos) {
+            const hint =
+              (vid.getAttribute("aria-label") || "").trim() ||
+              (vid.getAttribute("poster") || "").trim() ||
+              (vid.getAttribute("src") || "").trim();
+            if (hint) {
+              mediaHint = hint.slice(-120);
+              break;
+            }
+          }
+        }
+
+        if (!mediaHint) {
+          for (const rawHref of hrefs) {
+            if (!rawHref || rawHref === "#" || rawHref.startsWith("javascript:")) {
+              continue;
+            }
+            try {
+              const parsedHref = new URL(rawHref, "https://www.facebook.com");
+              if (parsedHref.pathname && parsedHref.pathname !== "/") {
+                mediaHint = parsedHref.pathname.slice(0, 120);
+                break;
+              }
+            } catch {
+              // ignore malformed href
+            }
+          }
+        }
+
+        // Detect whether this post card is already liked (no viewport visibility required)
         let isAlreadyLiked = false;
         const actionButtons = Array.from(
-          el.querySelectorAll<HTMLElement>('[role="button"], button')
+          el.querySelectorAll<HTMLElement>(
+            'div[role="button"], span[role="button"], button'
+          )
         ).filter((btn) => !isInsideNestedComment(btn));
 
         for (const btn of actionButtons) {
-          const rect = btn.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) continue;
           const label = (btn.getAttribute("aria-label") || "")
             .trim()
             .toLowerCase();
-          const text = (btn.innerText || "").trim().toLowerCase();
+          const text = (btn.innerText || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase();
           const pressed = (btn.getAttribute("aria-pressed") || "")
             .trim()
             .toLowerCase();
+          const hasRoleAttr =
+            btn.getAttribute("data-ad-rendering-role") === "like_button" ||
+            btn.querySelector('[data-ad-rendering-role="like_button"]') !== null;
+
+          if (/\b(comment|komentar|share|bagikan|send|kirim)\b/i.test(label)) {
+            continue;
+          }
 
           if (
             alreadyLikedLabels.includes(label) ||
             alreadyLikedLabels.includes(text) ||
+            /\b(remove like|unlike|batal suka|hapus suka)\b/i.test(label) ||
             /^(batal|hapus|remove)\s+(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
               label
             )
@@ -796,16 +1405,25 @@ export async function extractVisibleFeedPosts(
             break;
           }
 
-          const isLikeOrReaction =
-            label === "suka" ||
+          const isLikeAriaLabel =
             label === "like" ||
-            text === "suka" ||
-            text === "like" ||
-            /^(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
+            label === "suka" ||
+            label === "change like reaction" ||
+            /^(like|suka)(?:\b|[\s:,(\d-]|$)/i.test(label);
+          const isCleanLikeText = text === "like" || text === "suka";
+          const isOtherReactionAria =
+            label === "liked" ||
+            /^(super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
               label
             );
 
-          if (pressed === "true" && isLikeOrReaction) {
+          if (
+            pressed === "true" &&
+            (hasRoleAttr ||
+              isLikeAriaLabel ||
+              isCleanLikeText ||
+              isOtherReactionAria)
+          ) {
             isAlreadyLiked = true;
             break;
           }
@@ -823,6 +1441,13 @@ export async function extractVisibleFeedPosts(
       .catch(() => null);
 
     if (!metadata) {
+      diagnostics.rejectedNoUrl += 1;
+      await handle.dispose().catch(() => undefined);
+      continue;
+    }
+
+    if (metadata.isSponsored) {
+      diagnostics.rejectedSponsored += 1;
       await handle.dispose().catch(() => undefined);
       continue;
     }
@@ -835,12 +1460,20 @@ export async function extractVisibleFeedPosts(
         metadata.mediaHint
       );
 
-    if (!resolvedUrl || seenResolvedUrls.has(resolvedUrl)) {
+    if (!resolvedUrl) {
+      diagnostics.rejectedNoUrl += 1;
+      await handle.dispose().catch(() => undefined);
+      continue;
+    }
+
+    if (seenResolvedUrls.has(resolvedUrl)) {
+      diagnostics.rejectedNested += 1;
       await handle.dispose().catch(() => undefined);
       continue;
     }
 
     seenResolvedUrls.add(resolvedUrl);
+    diagnostics.accepted += 1;
     results.push({
       handle,
       postUrl: resolvedUrl,
@@ -851,6 +1484,7 @@ export async function extractVisibleFeedPosts(
     });
   }
 
+  onDiagnostics?.(diagnostics);
   return results;
 }
 
@@ -868,7 +1502,7 @@ export async function performLikeOnArticle(
   const preferredLabels =
     language === "id" ? ["suka", "like"] : ["like", "suka"];
 
-  // Check if already liked via accessible state (supporting ID & EN, ignoring nested comments)
+  // Check if already liked via accessible state (supporting ID & EN + compact icon bar, ignoring nested comments)
   const alreadyLiked = await article
     .evaluate((el, alreadyLikedLabels) => {
       const isCommentLabel = (ariaLabel: string): boolean => {
@@ -900,23 +1534,34 @@ export async function performLikeOnArticle(
       };
 
       const buttons = Array.from(
-        el.querySelectorAll<HTMLElement>('[role="button"], button')
+        el.querySelectorAll<HTMLElement>(
+          'div[role="button"], span[role="button"], button'
+        )
       );
       return buttons.some((btn) => {
         if (isInsideNestedComment(btn)) return false;
-        const rect = btn.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return false;
         const label = (btn.getAttribute("aria-label") || "")
           .trim()
           .toLowerCase();
-        const text = (btn.innerText || "").trim().toLowerCase();
+        const text = (btn.innerText || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
         const pressed = (btn.getAttribute("aria-pressed") || "")
           .trim()
           .toLowerCase();
+        const hasRoleAttr =
+          btn.getAttribute("data-ad-rendering-role") === "like_button" ||
+          btn.querySelector('[data-ad-rendering-role="like_button"]') !== null;
+
+        if (/\b(comment|komentar|share|bagikan|send|kirim)\b/i.test(label)) {
+          return false;
+        }
 
         if (
           alreadyLikedLabels.includes(label) ||
           alreadyLikedLabels.includes(text) ||
+          /\b(remove like|unlike|batal suka|hapus suka)\b/i.test(label) ||
           /^(batal|hapus|remove)\s+(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
             label
           )
@@ -924,16 +1569,25 @@ export async function performLikeOnArticle(
           return true;
         }
 
-        const isLikeOrReaction =
-          label === "suka" ||
+        const isLikeAriaLabel =
           label === "like" ||
-          text === "suka" ||
-          text === "like" ||
-          /^(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
+          label === "suka" ||
+          label === "change like reaction" ||
+          /^(like|suka)(?:\b|[\s:,(\d-]|$)/i.test(label);
+        const isCleanLikeText = text === "like" || text === "suka";
+        const isOtherReactionAria =
+          label === "liked" ||
+          /^(super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
             label
           );
 
-        return pressed === "true" && isLikeOrReaction;
+        return (
+          pressed === "true" &&
+          (hasRoleAttr ||
+            isLikeAriaLabel ||
+            isCleanLikeText ||
+            isOtherReactionAria)
+        );
       });
     }, [...ALREADY_LIKED_EXACT_LABELS])
     .catch(() => false);
@@ -943,74 +1597,134 @@ export async function performLikeOnArticle(
   }
 
   const btnJsHandle = await article
-    .evaluateHandle((el, labels) => {
-      const isCommentLabel = (ariaLabel: string): boolean => {
-        const normalized = ariaLabel.trim().toLowerCase();
-        if (!normalized) return false;
-        return (
-          /^(komentar|balasan|comment|reply)\b/i.test(normalized) ||
-          /\b(komentar oleh|balasan oleh|comment by|reply by)\b/i.test(
-            normalized
-          )
-        );
-      };
+    .evaluateHandle(
+      (el, { labels, alreadyLikedLabels }) => {
+        const isCommentLabel = (ariaLabel: string): boolean => {
+          const normalized = ariaLabel.trim().toLowerCase();
+          if (!normalized) return false;
+          return (
+            /^(komentar|balasan|comment|reply)\b/i.test(normalized) ||
+            /\b(komentar oleh|balasan oleh|comment by|reply by)\b/i.test(
+              normalized
+            )
+          );
+        };
 
-      const isInsideNestedComment = (node: HTMLElement): boolean => {
-        let cur: HTMLElement | null = node.parentElement;
-        while (cur && cur !== el) {
-          if (isCommentLabel(cur.getAttribute("aria-label") || "")) {
-            return true;
+        const isInsideNestedComment = (node: HTMLElement): boolean => {
+          let cur: HTMLElement | null = node.parentElement;
+          while (cur && cur !== el) {
+            if (isCommentLabel(cur.getAttribute("aria-label") || "")) {
+              return true;
+            }
+            if (
+              cur.getAttribute("role") === "article" &&
+              cur.parentElement?.closest('[role="article"]') !== null
+            ) {
+              return true;
+            }
+            cur = cur.parentElement;
+          }
+          return false;
+        };
+
+        const buttons = Array.from(
+          el.querySelectorAll<HTMLElement>(
+            'div[role="button"], span[role="button"], button'
+          )
+        ).filter((btn) => !isInsideNestedComment(btn));
+
+        let bestBtn: HTMLElement | null = null;
+        let bestScore = -1;
+
+        for (const btn of buttons) {
+          const label = (btn.getAttribute("aria-label") || "")
+            .trim()
+            .toLowerCase();
+          const text = (btn.innerText || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase();
+          const pressed = (btn.getAttribute("aria-pressed") || "")
+            .trim()
+            .toLowerCase();
+          const hasRoleAttr =
+            btn.getAttribute("data-ad-rendering-role") === "like_button" ||
+            btn.querySelector('[data-ad-rendering-role="like_button"]') !== null;
+
+          if (pressed === "true") continue;
+          if (/\b(comment|komentar|share|bagikan|send|kirim)\b/i.test(label)) {
+            continue;
           }
           if (
-            cur.getAttribute("role") === "article" &&
-            cur.parentElement?.closest('[role="article"]') !== null
+            alreadyLikedLabels.includes(label) ||
+            alreadyLikedLabels.includes(text) ||
+            /\b(remove like|unlike|batal suka|hapus suka)\b/i.test(label) ||
+            /^(batal|hapus|remove)\s+(suka|like|super|love|peduli|care|haha|wow|sedih|sad|marah|angry)\b/i.test(
+              label
+            )
           ) {
-            return true;
+            continue;
           }
-          cur = cur.parentElement;
+
+          const isExactPrimaryAria = label === labels[0];
+          const isExactSecondaryAria = label === labels[1];
+          const isChangeLikeReaction = label === "change like reaction";
+          const isPrefixPrimaryAria = new RegExp(
+            `^${labels[0]}(?:\\b|[\\s:,(\\d-]|$)`,
+            "i"
+          ).test(label);
+          const isPrefixSecondaryAria = new RegExp(
+            `^${labels[1]}(?:\\b|[\\s:,(\\d-]|$)`,
+            "i"
+          ).test(label);
+          const isExactPrimaryText = text === labels[0];
+          const isExactSecondaryText = text === labels[1];
+
+          const isCandidate =
+            hasRoleAttr ||
+            isExactPrimaryAria ||
+            isExactSecondaryAria ||
+            isChangeLikeReaction ||
+            isPrefixPrimaryAria ||
+            isPrefixSecondaryAria ||
+            isExactPrimaryText ||
+            isExactSecondaryText;
+
+          if (!isCandidate) continue;
+
+          let score = 0;
+          if (hasRoleAttr) score += 100;
+          if (isExactPrimaryAria) score += 80;
+          else if (isExactSecondaryAria) score += 75;
+          else if (isPrefixPrimaryAria) score += 45;
+          else if (isPrefixSecondaryAria) score += 40;
+          else if (isChangeLikeReaction) score += 20;
+
+          if (isExactPrimaryText) score += 60;
+          else if (isExactSecondaryText) score += 55;
+
+          if (/\b(people|orang|reactions|reaksi|see who|lihat siapa)\b/i.test(label)) {
+            score -= 30;
+          }
+
+          const rect = btn.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            score += 5;
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestBtn = btn;
+          }
         }
-        return false;
-      };
 
-      const buttons = Array.from(
-        el.querySelectorAll<HTMLElement>('[role="button"], button')
-      ).filter((btn) => {
-        if (isInsideNestedComment(btn)) return false;
-        const rect = btn.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0;
-      });
-
-      // Prefer exact aria-label match in configured language order
-      for (const targetLabel of labels) {
-        const foundByAria = buttons.find((btn) => {
-          const aria = (btn.getAttribute("aria-label") || "")
-            .trim()
-            .toLowerCase();
-          const pressed = (btn.getAttribute("aria-pressed") || "")
-            .trim()
-            .toLowerCase();
-          return aria === targetLabel && pressed !== "true";
-        });
-        if (foundByAria) return foundByAria;
+        return bestBtn;
+      },
+      {
+        labels: preferredLabels,
+        alreadyLikedLabels: [...ALREADY_LIKED_EXACT_LABELS],
       }
-
-      // Fallback to visible text match when aria-label is absent
-      for (const targetLabel of labels) {
-        const foundByText = buttons.find((btn) => {
-          const aria = (btn.getAttribute("aria-label") || "")
-            .trim()
-            .toLowerCase();
-          const text = (btn.innerText || "").trim().toLowerCase();
-          const pressed = (btn.getAttribute("aria-pressed") || "")
-            .trim()
-            .toLowerCase();
-          return aria === "" && text === targetLabel && pressed !== "true";
-        });
-        if (foundByText) return foundByText;
-      }
-
-      return null;
-    }, preferredLabels)
+    )
     .catch(() => null);
 
   if (!btnJsHandle) {

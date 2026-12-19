@@ -36,6 +36,7 @@ import {
   randomInt,
   scrollFeedNaturally,
   sleep,
+  type FeedRejectionStats,
 } from "./facebook";
 import { acquireWorkerLock, releaseWorkerLock } from "./lockfile";
 
@@ -276,6 +277,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
 
     const seenInMemory = new Set<string>();
     const detectedPostUrls = new Set<string>();
+    let bestExtractionDiag: FeedRejectionStats | null = null;
     let actionsCompletedThisCycle = 0;
     let cycleLikes = 0;
     let cycleComments = 0;
@@ -325,7 +327,17 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
         return;
       }
 
-      const posts = await extractVisibleFeedPosts(page);
+      const posts = await extractVisibleFeedPosts(page, (diag) => {
+        if (
+          !bestExtractionDiag ||
+          diag.totalCandidates > bestExtractionDiag.totalCandidates ||
+          (diag.totalCandidates === bestExtractionDiag.totalCandidates &&
+            diag.firstArticleButtonLabels.length >
+              bestExtractionDiag.firstArticleButtonLabels.length)
+        ) {
+          bestExtractionDiag = diag;
+        }
+      });
       const blacklist = parseBlacklistKeywords(liveSettings.blacklistKeywords);
 
       try {
@@ -563,9 +575,29 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
         "debug-empty-feed"
       );
 
+      const cycleDiag = bestExtractionDiag as FeedRejectionStats | null;
+      const rejectionStats: FeedRejectionStats =
+        cycleDiag &&
+        cycleDiag.totalCandidates > 0 &&
+        cycleDiag.totalCandidates >= domStats.rejectionSummary.totalCandidates
+          ? cycleDiag
+          : domStats.rejectionSummary;
+
+      const sampleLabels =
+        rejectionStats.firstArticleButtonLabels.length > 0
+          ? rejectionStats.firstArticleButtonLabels
+          : cycleDiag && cycleDiag.firstArticleButtonLabels.length > 0
+            ? cycleDiag.firstArticleButtonLabels
+            : domStats.rejectionSummary.firstArticleButtonLabels;
+
+      const formattedSampleLabels =
+        sampleLabels.length > 0
+          ? sampleLabels.map((label) => JSON.stringify(label)).join(", ")
+          : "(tidak ada tombol terdeteksi di dalam article)";
+
       appendActivityLog({
         level: "WARN",
-        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | Kandidat DOM mentah=${domStats.totalUnique} (posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}).`,
+        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | Kandidat DOM mentah=${domStats.totalUnique} (posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}) | Alasan penolakan kandidat (total=${rejectionStats.totalCandidates}, diterima=${rejectionStats.accepted}): rejectedNested=${rejectionStats.rejectedNested}, rejectedComment=${rejectionStats.rejectedComment}, rejectedSmall=${rejectionStats.rejectedSmall}, rejectedSponsored=${rejectionStats.rejectedSponsored}, rejectedNoLikeBtn=${rejectionStats.rejectedNoLikeBtn}, rejectedNoUrl=${rejectionStats.rejectedNoUrl} | Sample aria-label tombol article#1: [${formattedSampleLabels}].`,
         screenshotPath: debugScreenshotPath,
       });
     }
