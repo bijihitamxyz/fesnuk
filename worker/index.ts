@@ -29,6 +29,7 @@ import {
   captureWorkerScreenshot,
   detectCheckpointOrRestriction,
   extractVisibleFeedPosts,
+  inspectFeedDomCandidates,
   parsePlaywrightProxy,
   performHumanCommentOnArticle,
   performLikeOnArticle,
@@ -274,7 +275,21 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     }
 
     const seenInMemory = new Set<string>();
+    const detectedPostUrls = new Set<string>();
     let actionsCompletedThisCycle = 0;
+    let cycleLikes = 0;
+    let cycleComments = 0;
+    let cycleSkipped = 0;
+    let summaryLogged = false;
+
+    const logCycleSummary = (): void => {
+      if (summaryLogged) return;
+      summaryLogged = true;
+      appendActivityLog({
+        level: "INFO",
+        message: `Ringkasan siklus beranda (${triggerSource}): terdeteksi ${detectedPostUrls.size} postingan, ${cycleLikes} Like, ${cycleComments} Komentar, ${cycleSkipped} dilewati.`,
+      });
+    };
 
     // 3. Natural gradual scroll & post discovery loop
     for (
@@ -285,6 +300,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     ) {
       const liveSettings = getAppSettings();
       if (shuttingDown || !liveSettings.isEnabled) {
+        logCycleSummary();
         updateAccountStatus("STOPPED", null);
         return;
       }
@@ -295,6 +311,7 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
           liveSettings.activeEndHour
         )
       ) {
+        logCycleSummary();
         updateAccountStatus("IDLE", null);
         return;
       }
@@ -311,196 +328,249 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       const posts = await extractVisibleFeedPosts(page);
       const blacklist = parseBlacklistKeywords(liveSettings.blacklistKeywords);
 
-      for (const post of posts) {
-        if (actionsCompletedThisCycle >= MAX_ACTIONS_PER_CYCLE) break;
-        if (!getAppSettings().isEnabled || shuttingDown) {
-          updateAccountStatus("STOPPED", null);
-          return;
+      try {
+        for (const post of posts) {
+          detectedPostUrls.add(post.postUrl);
         }
 
-        if (seenInMemory.has(post.postUrl)) continue;
-        seenInMemory.add(post.postUrl);
+        for (const post of posts) {
+          if (actionsCompletedThisCycle >= MAX_ACTIONS_PER_CYCLE) break;
+          if (!getAppSettings().isEnabled || shuttingDown) {
+            logCycleSummary();
+            updateAccountStatus("STOPPED", null);
+            return;
+          }
 
-        // 4. Skip if already in interacted_posts
-        if (hasAlreadyInteracted(post.postUrl)) {
-          continue;
-        }
+          if (seenInMemory.has(post.postUrl)) continue;
+          seenInMemory.add(post.postUrl);
 
-        const snippet = post.postText.replace(/\s+/g, " ").trim().slice(0, 140);
+          // 4. Skip if already in interacted_posts
+          if (hasAlreadyInteracted(post.postUrl)) {
+            cycleSkipped += 1;
+            continue;
+          }
 
-        // Skip Sponsored / Ads
-        if (post.isSponsored) {
-          recordPostInteraction({
-            postUrl: post.postUrl,
-            postSnippet: snippet || "[Bersponsor]",
-            action: "SKIPPED",
-          });
-          appendActivityLog({
-            level: "INFO",
-            message: "Melewati postingan berlabel Bersponsor / Iklan.",
-            postUrl: post.postUrl,
-          });
-          continue;
-        }
+          // Skip if Facebook UI already shows this post as liked
+          if (post.isAlreadyLiked) {
+            cycleSkipped += 1;
+            continue;
+          }
 
-        // Skip Blacklist Keywords
-        const matchedKeyword = findMatchedBlacklistKeyword(
-          post.postText,
-          blacklist
-        );
-        if (matchedKeyword) {
-          recordPostInteraction({
-            postUrl: post.postUrl,
-            postSnippet: snippet,
-            action: "SKIPPED",
-          });
-          appendActivityLog({
-            level: "INFO",
-            message: `Melewati postingan karena mengandung kata kunci blacklist "${matchedKeyword}".`,
-            postUrl: post.postUrl,
-          });
-          continue;
-        }
+          const snippet = post.postText.replace(/\s+/g, " ").trim().slice(0, 140);
 
-        const currentStats = getDailyStatsSummary();
-        if (currentStats.remainingLikes <= 0) {
-          updateAccountStatus("IDLE", null);
-          return;
-        }
+          // Skip Sponsored / Ads
+          if (post.isSponsored) {
+            recordPostInteraction({
+              postUrl: post.postUrl,
+              postSnippet: snippet || "[Bersponsor]",
+              action: "SKIPPED",
+            });
+            appendActivityLog({
+              level: "INFO",
+              message: "Melewati postingan berlabel Bersponsor / Iklan.",
+              postUrl: post.postUrl,
+            });
+            cycleSkipped += 1;
+            continue;
+          }
 
-        // Checkpoint check strictly before performing interaction
-        const preActionCheck = await detectCheckpointOrRestriction(page);
-        if (preActionCheck.detected) {
-          await triggerCheckpointEmergencyStop(
-            page,
-            preActionCheck.reason || "Checkpoint terdeteksi sebelum melakukan Like."
+          // Skip Blacklist Keywords
+          const matchedKeyword = findMatchedBlacklistKeyword(
+            post.postText,
+            blacklist
           );
-          return;
-        }
-
-        // 5. Decide action based on commentProbability & remaining quota
-        const latestSettings = getAppSettings();
-        const latestAccount = getPrimaryAccount();
-        const roll = Math.random() * 100;
-        const wantsComment =
-          currentStats.remainingComments > 0 &&
-          post.postText.trim().length >= 12 &&
-          roll < latestSettings.commentProbability;
-
-        let plannedComment: string | null = null;
-
-        if (wantsComment) {
-          const llmRes = await generateComment(post.postText);
-          if (llmRes.status === "SKIP") {
+          if (matchedKeyword) {
             recordPostInteraction({
               postUrl: post.postUrl,
               postSnippet: snippet,
               action: "SKIPPED",
             });
             appendActivityLog({
-              level: "WARN",
-              message: `Postingan dilewati sesuai aturan fallback LLM: ${llmRes.reason}`,
+              level: "INFO",
+              message: `Melewati postingan karena mengandung kata kunci blacklist "${matchedKeyword}".`,
               postUrl: post.postUrl,
             });
+            cycleSkipped += 1;
             continue;
           }
 
-          if (llmRes.status === "LIKE_ONLY") {
-            appendActivityLog({
-              level: "WARN",
-              message: llmRes.reason,
-              postUrl: post.postUrl,
-            });
-          } else if (llmRes.status === "COMMENT") {
-            plannedComment = llmRes.commentText;
-            if (llmRes.usedFallback && llmRes.warning) {
-              appendActivityLog({
-                level: "WARN",
-                message: llmRes.warning,
-                postUrl: post.postUrl,
-              });
-            }
+          const currentStats = getDailyStatsSummary();
+          if (currentStats.remainingLikes <= 0) {
+            logCycleSummary();
+            updateAccountStatus("IDLE", null);
+            return;
           }
-        }
 
-        const likeResult = await performLikeOnArticle(
-          page,
-          post.handle,
-          latestAccount.fbLanguage
-        );
-
-        if (likeResult.alreadyLiked || !likeResult.liked) {
-          continue;
-        }
-
-        let finalAction: "LIKE" | "LIKE_AND_COMMENT" = "LIKE";
-        let postedCommentText: string | null = null;
-
-        if (plannedComment) {
-          await sleep(randomInt(1200, 2600));
-
-          const preCommentCheck = await detectCheckpointOrRestriction(page);
-          if (preCommentCheck.detected) {
+          // Checkpoint check strictly before performing interaction
+          const preActionCheck = await detectCheckpointOrRestriction(page);
+          if (preActionCheck.detected) {
             await triggerCheckpointEmergencyStop(
               page,
-              preCommentCheck.reason ||
-                "Checkpoint terdeteksi sebelum mengetik komentar."
+              preActionCheck.reason || "Checkpoint terdeteksi sebelum melakukan Like."
             );
             return;
           }
 
-          const commented = await performHumanCommentOnArticle(
+          // 5. Decide action based on commentProbability & remaining quota
+          const latestSettings = getAppSettings();
+          const latestAccount = getPrimaryAccount();
+          const roll = Math.random() * 100;
+          const wantsComment =
+            currentStats.remainingComments > 0 &&
+            post.postText.trim().length >= 12 &&
+            roll < latestSettings.commentProbability;
+
+          let plannedComment: string | null = null;
+
+          if (wantsComment) {
+            const llmRes = await generateComment(post.postText);
+            if (llmRes.status === "SKIP") {
+              recordPostInteraction({
+                postUrl: post.postUrl,
+                postSnippet: snippet,
+                action: "SKIPPED",
+              });
+              appendActivityLog({
+                level: "WARN",
+                message: `Postingan dilewati sesuai aturan fallback LLM: ${llmRes.reason}`,
+                postUrl: post.postUrl,
+              });
+              cycleSkipped += 1;
+              continue;
+            }
+
+            if (llmRes.status === "LIKE_ONLY") {
+              appendActivityLog({
+                level: "WARN",
+                message: llmRes.reason,
+                postUrl: post.postUrl,
+              });
+            } else if (llmRes.status === "COMMENT") {
+              plannedComment = llmRes.commentText;
+              if (llmRes.usedFallback && llmRes.warning) {
+                appendActivityLog({
+                  level: "WARN",
+                  message: llmRes.warning,
+                  postUrl: post.postUrl,
+                });
+              }
+            }
+          }
+
+          const likeResult = await performLikeOnArticle(
             page,
             post.handle,
-            plannedComment,
             latestAccount.fbLanguage
           );
 
-          if (commented) {
-            finalAction = "LIKE_AND_COMMENT";
-            postedCommentText = plannedComment;
-          } else {
-            appendActivityLog({
-              level: "WARN",
-              message:
-                "Kotak komentar tidak ditemukan atau dikunci pada postingan ini; tercatat sebagai Like saja.",
-              postUrl: post.postUrl,
-            });
+          if (likeResult.alreadyLiked || !likeResult.liked) {
+            cycleSkipped += 1;
+            continue;
+          }
+
+          let finalAction: "LIKE" | "LIKE_AND_COMMENT" = "LIKE";
+          let postedCommentText: string | null = null;
+
+          if (plannedComment) {
+            await sleep(randomInt(1200, 2600));
+
+            const preCommentCheck = await detectCheckpointOrRestriction(page);
+            if (preCommentCheck.detected) {
+              await triggerCheckpointEmergencyStop(
+                page,
+                preCommentCheck.reason ||
+                  "Checkpoint terdeteksi sebelum mengetik komentar."
+              );
+              return;
+            }
+
+            const commented = await performHumanCommentOnArticle(
+              page,
+              post.handle,
+              plannedComment,
+              latestAccount.fbLanguage
+            );
+
+            if (commented) {
+              finalAction = "LIKE_AND_COMMENT";
+              postedCommentText = plannedComment;
+            } else {
+              appendActivityLog({
+                level: "WARN",
+                message:
+                  "Kotak komentar tidak ditemukan atau dikunci pada postingan ini; tercatat sebagai Like saja.",
+                postUrl: post.postUrl,
+              });
+            }
+          }
+
+          // 6. Record result to interacted_posts & activity_logs, then wait random delay
+          recordPostInteraction({
+            postUrl: post.postUrl,
+            postSnippet: snippet,
+            action: finalAction,
+            commentText: postedCommentText,
+          });
+
+          appendActivityLog({
+            level: "INFO",
+            message:
+              finalAction === "LIKE_AND_COMMENT"
+                ? `Berhasil Like & Komentar AI: "${postedCommentText}"`
+                : `Berhasil menyukai postingan: "${snippet.slice(0, 80) || "Postingan Beranda"}"`,
+            postUrl: post.postUrl,
+          });
+
+          actionsCompletedThisCycle += 1;
+          cycleLikes += 1;
+          if (finalAction === "LIKE_AND_COMMENT") {
+            cycleComments += 1;
+          }
+
+          const delaySec = randomInt(
+            latestSettings.minDelaySec,
+            latestSettings.maxDelaySec
+          );
+          const keepGoing = await interruptibleDelay(delaySec);
+          if (!keepGoing) {
+            logCycleSummary();
+            updateAccountStatus("STOPPED", null);
+            return;
           }
         }
-
-        // 6. Record result to interacted_posts & activity_logs, then wait random delay
-        recordPostInteraction({
-          postUrl: post.postUrl,
-          postSnippet: snippet,
-          action: finalAction,
-          commentText: postedCommentText,
-        });
-
-        appendActivityLog({
-          level: "INFO",
-          message:
-            finalAction === "LIKE_AND_COMMENT"
-              ? `Berhasil Like & Komentar AI: "${postedCommentText}"`
-              : `Berhasil menyukai postingan: "${snippet.slice(0, 80) || "Postingan Beranda"}"`,
-          postUrl: post.postUrl,
-        });
-
-        actionsCompletedThisCycle += 1;
-
-        const delaySec = randomInt(
-          latestSettings.minDelaySec,
-          latestSettings.maxDelaySec
+      } finally {
+        await Promise.all(
+          posts.map((p) => p.handle.dispose().catch(() => undefined))
         );
-        const keepGoing = await interruptibleDelay(delaySec);
-        if (!keepGoing) {
-          updateAccountStatus("STOPPED", null);
-          return;
-        }
       }
 
-      await scrollFeedNaturally(page);
+      if (
+        round < MAX_SCROLL_ROUNDS_PER_CYCLE - 1 &&
+        actionsCompletedThisCycle < MAX_ACTIONS_PER_CYCLE
+      ) {
+        await scrollFeedNaturally(page);
+      }
     }
+
+    if (detectedPostUrls.size === 0) {
+      const pageUrl = page.url();
+      const pageTitle = await page
+        .title()
+        .catch(() => "(gagal membaca judul halaman)");
+      const domStats = await inspectFeedDomCandidates(page);
+      const debugScreenshotPath = await captureWorkerScreenshot(
+        page,
+        "debug-empty-feed"
+      );
+
+      appendActivityLog({
+        level: "WARN",
+        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | Kandidat DOM mentah=${domStats.totalUnique} (posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}).`,
+        screenshotPath: debugScreenshotPath,
+      });
+    }
+
+    logCycleSummary();
 
     if (getAppSettings().isEnabled && getPrimaryAccount().status !== "CHECKPOINT") {
       updateAccountStatus("IDLE", null);
