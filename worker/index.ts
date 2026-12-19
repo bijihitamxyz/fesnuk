@@ -1,4 +1,5 @@
 import "dotenv/config";
+import path from "node:path";
 import cron from "node-cron";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { eq } from "drizzle-orm";
@@ -12,6 +13,12 @@ import { accounts, interactedPosts, settings } from "@/db/schema";
 import { parseAndNormalizeFacebookCookies } from "@/lib/cookies";
 import { decryptSecret } from "@/lib/crypto";
 import { generateComment } from "@/lib/llm";
+import {
+  applyPlaywrightStealth,
+  buildChromiumLaunchOptions,
+  buildStealthContextOptions,
+  resolvePlaywrightHeadless,
+} from "@/lib/playwright-stealth";
 import {
   getDailyStatsSummary,
   isWithinActiveHours,
@@ -29,14 +36,17 @@ import {
   scrollFeedNaturally,
   sleep,
 } from "./facebook";
+import { acquireWorkerLock, releaseWorkerLock } from "./lockfile";
 
 const MAX_ACTIONS_PER_CYCLE = 4;
 const MAX_SCROLL_ROUNDS_PER_CYCLE = 7;
+const WORKER_LOCK_PATH = path.resolve(process.cwd(), "data", "worker.lock");
 
-let isCycleActive = false;
+let isCycleRunning = false;
 let shuttingDown = false;
 let activeBrowser: Browser | null = null;
 let lastKnownEnabled = false;
+let hasAcquiredWorkerLock = false;
 
 function updateAccountStatus(
   status: "IDLE" | "RUNNING" | "STOPPED" | "CHECKPOINT" | "ERROR",
@@ -145,101 +155,104 @@ function findMatchedBlacklistKeyword(
 }
 
 async function executeFeedCycle(triggerSource: string): Promise<void> {
-  if (isCycleActive || shuttingDown) return;
+  if (isCycleRunning || shuttingDown) return;
+  isCycleRunning = true;
 
-  const appSettings = getAppSettings();
-  const account = getPrimaryAccount();
-
-  if (!appSettings.isEnabled) {
-    if (account.status === "RUNNING" || account.status === "IDLE") {
-      updateAccountStatus("STOPPED", account.lastError);
-    }
-    return;
-  }
-
-  if (account.status === "CHECKPOINT") {
-    return;
-  }
-
-  // 1. Check active hours and daily remaining quota before launching browser
-  if (
-    !isWithinActiveHours(
-      appSettings.activeStartHour,
-      appSettings.activeEndHour
-    )
-  ) {
-    if (account.status !== "IDLE") {
-      updateAccountStatus("IDLE", null);
-    }
-    return;
-  }
-
-  const initialStats = getDailyStatsSummary();
-  if (initialStats.remainingLikes <= 0) {
-    if (account.status !== "IDLE") {
-      updateAccountStatus("IDLE", null);
-      appendActivityLog({
-        level: "INFO",
-        message: `Kuota harian Like (${initialStats.maxLikesPerDay}) telah terpenuhi hari ini. Worker beristirahat hingga hari berikutnya.`,
-      });
-    }
-    return;
-  }
-
-  if (!account.cookiesEncrypted) {
-    const db = getDb();
-    db.update(settings)
-      .set({ isEnabled: false })
-      .where(eq(settings.id, appSettings.id))
-      .run();
-    updateAccountStatus(
-      "ERROR",
-      "Cookies Facebook belum dikonfigurasi pada halaman Akun & Sesi."
-    );
-    appendActivityLog({
-      level: "ERROR",
-      message:
-        "Worker tidak dapat berjalan karena cookies akun belum tersimpan.",
-    });
-    return;
-  }
-
-  isCycleActive = true;
   let context: BrowserContext | null = null;
   let page: Page | null = null;
 
   try {
+    const appSettings = getAppSettings();
+    const account = getPrimaryAccount();
+
+    if (!appSettings.isEnabled) {
+      if (account.status === "RUNNING" || account.status === "IDLE") {
+        updateAccountStatus("STOPPED", account.lastError);
+      }
+      return;
+    }
+
+    if (account.status === "CHECKPOINT") {
+      return;
+    }
+
+    // 1. Check active hours and daily remaining quota before launching browser
+    if (
+      !isWithinActiveHours(
+        appSettings.activeStartHour,
+        appSettings.activeEndHour
+      )
+    ) {
+      if (account.status !== "IDLE") {
+        updateAccountStatus("IDLE", null);
+      }
+      return;
+    }
+
+    const initialStats = getDailyStatsSummary();
+    if (initialStats.remainingLikes <= 0) {
+      if (account.status !== "IDLE") {
+        updateAccountStatus("IDLE", null);
+        appendActivityLog({
+          level: "INFO",
+          message: `Kuota harian Like (${initialStats.maxLikesPerDay}) telah terpenuhi hari ini. Worker beristirahat hingga hari berikutnya.`,
+        });
+      }
+      return;
+    }
+
+    if (!account.cookiesEncrypted) {
+      const db = getDb();
+      db.update(settings)
+        .set({ isEnabled: false })
+        .where(eq(settings.id, appSettings.id))
+        .run();
+      updateAccountStatus(
+        "ERROR",
+        "Cookies Facebook belum dikonfigurasi pada halaman Akun & Sesi."
+      );
+      appendActivityLog({
+        level: "ERROR",
+        message:
+          "Worker tidak dapat berjalan karena cookies akun belum tersimpan.",
+      });
+      return;
+    }
+
     const decryptedCookiesJson = decryptSecret(account.cookiesEncrypted);
     const normalizedCookies =
       parseAndNormalizeFacebookCookies(decryptedCookiesJson);
     const proxyConfig = parsePlaywrightProxy(account.proxyUrl);
 
-    const headless =
-      (process.env.BROWSER_HEADLESS ?? "false").trim().toLowerCase() === "true";
+    const headlessResolution = resolvePlaywrightHeadless({
+      defaultHeadless: false,
+    });
+    const headless = headlessResolution.headless;
+    if (
+      headlessResolution.fallbackToHeadless &&
+      headlessResolution.fallbackReason
+    ) {
+      console.warn(`[fb-worker] ${headlessResolution.fallbackReason}`);
+    }
 
     updateAccountStatus("RUNNING", null);
     appendActivityLog({
       level: "INFO",
-      message: `Memulai siklus beranda (${triggerSource}, mode headless=${String(headless)}, sisa kuota: ${initialStats.remainingLikes} Like / ${initialStats.remainingComments} Komentar).`,
+      message: `Memulai siklus beranda (${triggerSource}, mode headless=${String(headless)}${headlessResolution.fallbackToHeadless ? " [fallback DISPLAY kosong]" : ""}, sisa kuota: ${initialStats.remainingLikes} Like / ${initialStats.remainingComments} Komentar).`,
     });
 
-    activeBrowser = await chromium.launch({
-      headless,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-blink-features=AutomationControlled",
-      ],
-    });
+    const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH?.trim() || undefined;
+    activeBrowser = await chromium.launch(
+      buildChromiumLaunchOptions({
+        headless,
+        executablePath,
+      })
+    );
 
-    context = await activeBrowser.newContext({
-      ...(proxyConfig ? { proxy: proxyConfig } : {}),
-      locale: account.fbLanguage === "id" ? "id-ID" : "en-US",
-      viewport: { width: 1280, height: 820 },
-      userAgent:
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
-    });
+    context = await activeBrowser.newContext(
+      buildStealthContextOptions({ proxy: proxyConfig })
+    );
+    await applyPlaywrightStealth(context);
 
     await context.addCookies(normalizedCookies);
     page = await context.newPage();
@@ -518,8 +531,14 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       await activeBrowser.close().catch(() => undefined);
       activeBrowser = null;
     }
-    isCycleActive = false;
+    isCycleRunning = false;
   }
+}
+
+function cleanupWorkerLock(): void {
+  if (!hasAcquiredWorkerLock) return;
+  hasAcquiredWorkerLock = false;
+  releaseWorkerLock(WORKER_LOCK_PATH);
 }
 
 async function shutdownGracefully(signal: string): Promise<void> {
@@ -531,11 +550,21 @@ async function shutdownGracefully(signal: string): Promise<void> {
     await activeBrowser.close().catch(() => undefined);
     activeBrowser = null;
   }
+  cleanupWorkerLock();
   process.exit(0);
 }
 
 async function bootstrapWorkerDaemon(): Promise<void> {
-  console.log("[fb-worker] Proses Background Worker FB Auto-Interaksi dimulai.");
+  const lockResult = acquireWorkerLock(WORKER_LOCK_PATH);
+  if (!lockResult.acquired) {
+    console.error(`[fb-worker] ${lockResult.reason}`);
+    process.exit(1);
+  }
+  hasAcquiredWorkerLock = true;
+
+  console.log(
+    `[fb-worker] Proses Background Worker FB Auto-Interaksi dimulai (PID ${process.pid}, lockfile: ${WORKER_LOCK_PATH}).`
+  );
 
   const initialSettings = getAppSettings();
   const initialAccount = getPrimaryAccount();
@@ -559,7 +588,7 @@ async function bootstrapWorkerDaemon(): Promise<void> {
       void executeFeedCycle("dashboard-start");
     } else if (!current.isEnabled && lastKnownEnabled) {
       lastKnownEnabled = false;
-      if (!isCycleActive && getPrimaryAccount().status !== "CHECKPOINT") {
+      if (!isCycleRunning && getPrimaryAccount().status !== "CHECKPOINT") {
         updateAccountStatus("STOPPED", null);
       }
     }
@@ -570,6 +599,7 @@ async function bootstrapWorkerDaemon(): Promise<void> {
   }
 }
 
+process.on("exit", () => cleanupWorkerLock());
 process.on("SIGINT", () => void shutdownGracefully("SIGINT"));
 process.on("SIGTERM", () => void shutdownGracefully("SIGTERM"));
 

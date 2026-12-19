@@ -4,10 +4,23 @@ import { useEffect } from "react";
 import { X, ExternalLink } from "lucide-react";
 
 export function resolveScreenshotApiUrl(screenshotPath: string): string {
-  const clean = screenshotPath.trim();
-  const parts = clean.split("/");
-  const filename = parts[parts.length - 1] || "";
-  return `/api/screenshots/${encodeURIComponent(filename)}`;
+  const clean =
+    screenshotPath.trim().split(/[?#]/)[0]?.replace(/\\/g, "/") ?? "";
+  const normalized = clean
+    .replace(/^\/+api\/screenshots\//i, "")
+    .replace(/^\/+screenshots\//i, "");
+  const parts = normalized.split("/").filter(Boolean);
+  const rawFilename = parts[parts.length - 1] ?? "";
+  if (!rawFilename) return "";
+
+  let decoded = rawFilename;
+  try {
+    decoded = decodeURIComponent(rawFilename);
+  } catch {
+    decoded = rawFilename;
+  }
+
+  return `/api/screenshots/${encodeURIComponent(decoded)}`;
 }
 
 interface ScreenshotModalProps {
@@ -35,6 +48,7 @@ export function ScreenshotModal({
   if (!screenshotPath) return null;
 
   const imgSrc = resolveScreenshotApiUrl(screenshotPath);
+  if (!imgSrc) return null;
 
   return (
     <div

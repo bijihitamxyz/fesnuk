@@ -90,7 +90,7 @@ export async function captureWorkerScreenshot(
     const filename = `${prefix}-${stamp}.png`;
     const filePath = path.join(dir, filename);
     await page.screenshot({ path: filePath, fullPage: false });
-    return `/screenshots/${filename}`;
+    return `/api/screenshots/${filename}`;
   } catch {
     return null;
   }

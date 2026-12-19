@@ -557,7 +557,7 @@ export function LiveLoginPanel({
               <span>
                 Ketuk kolom input di layar bawah lalu ketik melalui bar kontrol HP.
               </span>
-              <span className="font-mono text-[11px]">800×650</span>
+              <span className="font-mono text-[11px]">1280×820</span>
             </div>
 
             <div className="relative mx-auto w-full max-w-[800px] overflow-hidden rounded-lg border border-neutral-300 bg-neutral-100">
@@ -571,7 +571,7 @@ export function LiveLoginPanel({
                   className="block h-auto w-full cursor-pointer select-none"
                 />
               ) : (
-                <div className="flex aspect-[800/650] w-full flex-col items-center justify-center gap-2.5 bg-neutral-100 p-6 text-center">
+                <div className="flex aspect-[1280/820] w-full flex-col items-center justify-center gap-2.5 bg-neutral-100 p-6 text-center">
                   <Loader2
                     className="h-6 w-6 animate-spin text-neutral-900"
                     strokeWidth={1.75}

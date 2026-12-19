@@ -11,17 +11,19 @@ import { appendActivityLog, getDb, getPrimaryAccount } from "@/db";
 import { accounts, type AccountLanguage } from "@/db/schema";
 import { parseAndNormalizeFacebookCookies } from "@/lib/cookies";
 import { encryptSecret } from "@/lib/crypto";
+import {
+  PLAYWRIGHT_VIEWPORT,
+  applyPlaywrightStealth,
+  buildChromiumLaunchOptions,
+  buildStealthContextOptions,
+  resolvePlaywrightHeadless,
+} from "@/lib/playwright-stealth";
 import type { LoginSessionActionInput } from "@/lib/validators";
 
-export const LOGIN_VIEWPORT = {
-  width: 800,
-  height: 650,
-} as const;
+export const LOGIN_VIEWPORT = PLAYWRIGHT_VIEWPORT;
 
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit auto-timeout
 const COOKIE_POLL_INTERVAL_MS = 2_000; // Cek cookie setiap 2 detik
-const DESKTOP_USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
 export type LoginSessionStateCode =
   | "IDLE"
@@ -106,11 +108,6 @@ function sanitizeDisplayUrl(rawUrl: string): string {
   } catch {
     return "";
   }
-}
-
-function resolveBrowserHeadless(): boolean {
-  const raw = (process.env.BROWSER_HEADLESS ?? "true").trim().toLowerCase();
-  return raw === "true";
 }
 
 function resolveChromiumExecutablePath(): string | undefined {
@@ -314,50 +311,47 @@ class LoginSessionManager {
     try {
       const proxyConfig = parseProxyOption(proxyUrl);
       const executablePath = resolveChromiumExecutablePath();
-      const configuredHeadless = resolveBrowserHeadless();
+      const headlessResolution = resolvePlaywrightHeadless({
+        defaultHeadless: true,
+      });
 
-      const launchArgs = [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-blink-features=AutomationControlled",
-        "--disable-gpu",
-      ];
+      if (headlessResolution.fallbackToHeadless && headlessResolution.fallbackReason) {
+        console.warn(`[live-login] ${headlessResolution.fallbackReason}`);
+      }
+
+      const launchOptions = buildChromiumLaunchOptions({
+        headless: headlessResolution.headless,
+        executablePath,
+        extraArgs: ["--disable-gpu"],
+      });
 
       try {
-        browser = await chromium.launch({
-          headless: configuredHeadless,
-          ...(executablePath ? { executablePath } : {}),
-          args: launchArgs,
-        });
+        browser = await chromium.launch(launchOptions);
       } catch (launchErr) {
         const msg =
           launchErr instanceof Error ? launchErr.message : String(launchErr);
         const lowerMsg = msg.toLowerCase();
-        // Fallback ke headless=true jika BROWSER_HEADLESS=false tapi tanpa XServer/DISPLAY (misal di Termux/SSH non-xvfb)
+        // Fallback ke headless=true jika BROWSER_HEADLESS=false tapi tanpa XServer/DISPLAY aktif
         if (
-          !configuredHeadless &&
+          !headlessResolution.headless &&
           (lowerMsg.includes("xserver") ||
             lowerMsg.includes("x server") ||
             lowerMsg.includes("display") ||
             lowerMsg.includes("headed browser"))
         ) {
           browser = await chromium.launch({
+            ...launchOptions,
             headless: true,
-            ...(executablePath ? { executablePath } : {}),
-            args: launchArgs,
           });
         } else {
           throw launchErr;
         }
       }
 
-      context = await browser.newContext({
-        ...(proxyConfig ? { proxy: proxyConfig } : {}),
-        locale: fbLanguage === "en" ? "en-US" : "id-ID",
-        viewport: LOGIN_VIEWPORT,
-        userAgent: DESKTOP_USER_AGENT,
-      });
+      context = await browser.newContext(
+        buildStealthContextOptions({ proxy: proxyConfig })
+      );
+      await applyPlaywrightStealth(context);
 
       const page = await context.newPage();
 

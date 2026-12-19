@@ -1,10 +1,17 @@
-import fs from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { isRequestAuthenticated } from "@/lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const ALLOWED_CONTENT_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
 
 export async function GET(
   req: NextRequest,
@@ -16,11 +23,16 @@ export async function GET(
 
   const { filename } = await context.params;
   const safeName = path.basename(filename);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = ALLOWED_CONTENT_TYPES[ext];
 
   if (
     !safeName ||
     safeName !== filename ||
-    !/^[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp)$/i.test(safeName)
+    safeName.includes("..") ||
+    safeName.includes("\0") ||
+    !contentType ||
+    !/^[a-zA-Z0-9._-]+$/.test(safeName)
   ) {
     return NextResponse.json(
       { error: "Nama file screenshot tidak valid." },
@@ -30,28 +42,40 @@ export async function GET(
 
   const screenshotsDir = path.resolve(process.cwd(), "public", "screenshots");
   const fullPath = path.resolve(screenshotsDir, safeName);
+  const screenshotsDirPrefix = screenshotsDir.endsWith(path.sep)
+    ? screenshotsDir
+    : `${screenshotsDir}${path.sep}`;
 
-  if (!fullPath.startsWith(screenshotsDir) || !fs.existsSync(fullPath)) {
+  if (!fullPath.startsWith(screenshotsDirPrefix)) {
     return NextResponse.json(
-      { error: "File screenshot tidak ditemukan." },
-      { status: 404 }
+      { error: "Nama file screenshot tidak valid." },
+      { status: 400 }
     );
   }
 
-  const buffer = fs.readFileSync(fullPath);
-  const ext = path.extname(safeName).toLowerCase();
-  const contentType =
-    ext === ".jpg" || ext === ".jpeg"
-      ? "image/jpeg"
-      : ext === ".webp"
-        ? "image/webp"
-        : "image/png";
+  let buffer: Buffer;
+  try {
+    buffer = await fs.readFile(fullPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR") {
+      return NextResponse.json(
+        { error: "File screenshot tidak ditemukan." },
+        { status: 404 }
+      );
+    }
 
-  return new NextResponse(buffer, {
+    return NextResponse.json(
+      { error: "Gagal membaca file screenshot." },
+      { status: 500 }
+    );
+  }
+
+  return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       "Content-Type": contentType,
-      "Cache-Control": "private, max-age=3600",
+      "Cache-Control": "no-store",
     },
   });
 }
