@@ -42,6 +42,14 @@ import { acquireWorkerLock, releaseWorkerLock } from "./lockfile";
 
 const MAX_ACTIONS_PER_CYCLE = 4;
 const MAX_SCROLL_ROUNDS_PER_CYCLE = 7;
+const FEED_RENDER_WAIT_TIMEOUT_MS = 12_000;
+const FEED_POST_ACTION_SELECTOR = [
+  '[role="main"] [aria-label*="Like" i]',
+  '[role="main"] [aria-label*="Suka" i]',
+  '[role="main"] [aria-label*="Comment" i]',
+  '[role="main"] [aria-label*="Komentar" i]',
+  '[role="main"] [data-ad-rendering-role="like_button"]',
+].join(", ");
 const WORKER_LOCK_PATH = path.resolve(process.cwd(), "data", "worker.lock");
 
 let isCycleRunning = false;
@@ -259,11 +267,35 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
     await context.addCookies(normalizedCookies);
     page = await context.newPage();
 
-    // 2. Navigate to Facebook Home & run Checkpoint Detector
+    // 2. Navigate to Facebook Home & wait for feed to render before Checkpoint Detector
     await page.goto("https://www.facebook.com/", {
       waitUntil: "domcontentloaded",
       timeout: 45_000,
     });
+
+    const feedWaitDeadline = Date.now() + FEED_RENDER_WAIT_TIMEOUT_MS;
+    try {
+      await page
+        .locator('[role="main"]')
+        .first()
+        .waitFor({
+          state: "attached",
+          timeout: Math.max(500, feedWaitDeadline - Date.now()),
+        });
+      const remainingMs = feedWaitDeadline - Date.now();
+      if (remainingMs > 0) {
+        await page
+          .locator(FEED_POST_ACTION_SELECTOR)
+          .first()
+          .waitFor({
+            state: "attached",
+            timeout: remainingMs,
+          });
+      }
+    } catch {
+      // Tetap lanjutkan siklus jika timeout (mis. feed lambat atau halaman checkpoint/login)
+    }
+
     await sleep(randomInt(3000, 5000));
 
     const initialCheck = await detectCheckpointOrRestriction(page);
@@ -332,8 +364,9 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
           !bestExtractionDiag ||
           diag.totalCandidates > bestExtractionDiag.totalCandidates ||
           (diag.totalCandidates === bestExtractionDiag.totalCandidates &&
-            diag.firstArticleButtonLabels.length >
-              bestExtractionDiag.firstArticleButtonLabels.length)
+            (diag.bottomUpLikeBtns > bestExtractionDiag.bottomUpLikeBtns ||
+              diag.firstArticleButtonLabels.length >
+                bestExtractionDiag.firstArticleButtonLabels.length))
         ) {
           bestExtractionDiag = diag;
         }
@@ -595,9 +628,26 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
           ? sampleLabels.map((label) => JSON.stringify(label)).join(", ")
           : "(tidak ada tombol terdeteksi di dalam article)";
 
+      const mainDiag = domStats.mainDiagnostics;
+      const formattedMainAriaLabels =
+        mainDiag.mainButtonAriaLabels.length > 0
+          ? mainDiag.mainButtonAriaLabels
+              .map((label) => JSON.stringify(label))
+              .join(", ")
+          : "(kosong)";
+      const formattedMainAdRoles =
+        mainDiag.mainAdRenderingRoles.length > 0
+          ? mainDiag.mainAdRenderingRoles
+              .map((role) => JSON.stringify(role))
+              .join(", ")
+          : "(kosong)";
+      const formattedMainTextPreview = JSON.stringify(
+        mainDiag.mainTextPreview || ""
+      );
+
       appendActivityLog({
         level: "WARN",
-        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | Kandidat DOM mentah=${domStats.totalUnique} (posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}) | Alasan penolakan kandidat (total=${rejectionStats.totalCandidates}, diterima=${rejectionStats.accepted}): rejectedNested=${rejectionStats.rejectedNested}, rejectedComment=${rejectionStats.rejectedComment}, rejectedSmall=${rejectionStats.rejectedSmall}, rejectedSponsored=${rejectionStats.rejectedSponsored}, rejectedNoLikeBtn=${rejectionStats.rejectedNoLikeBtn}, rejectedNoUrl=${rejectionStats.rejectedNoUrl} | Sample aria-label tombol article#1: [${formattedSampleLabels}].`,
+        message: `Diagnostik feed kosong (0 postingan terdeteksi dalam 1 siklus penuh): URL=${pageUrl} | Title="${pageTitle}" | hasMain=${String(mainDiag.hasMain)} | bottomUpLikeBtns=${mainDiag.bottomUpLikeBtns} (maxSiklus=${Math.max(mainDiag.bottomUpLikeBtns, cycleDiag?.bottomUpLikeBtns ?? 0)}) | Kandidat DOM mentah=${domStats.totalUnique} (bottomUp=${domStats.bySelector.bottomUp}, posinset=${domStats.bySelector.ariaPosinset}, feedUnit=${domStats.bySelector.feedUnit}, feedChild=${domStats.bySelector.feedDirectChild}, article=${domStats.bySelector.roleArticle}) | Alasan penolakan kandidat (total=${rejectionStats.totalCandidates}, diterima=${rejectionStats.accepted}): rejectedNested=${rejectionStats.rejectedNested}, rejectedComment=${rejectionStats.rejectedComment}, rejectedSmall=${rejectionStats.rejectedSmall}, rejectedSponsored=${rejectionStats.rejectedSponsored}, rejectedNoLikeBtn=${rejectionStats.rejectedNoLikeBtn}, rejectedNoUrl=${rejectionStats.rejectedNoUrl} | [role="main"] aria-label tombol (${mainDiag.mainButtonAriaLabels.length}): [${formattedMainAriaLabels}] | [role="main"] data-ad-rendering-role (${mainDiag.mainAdRenderingRoles.length}): [${formattedMainAdRoles}] | [role="main"] teks awal (120 char): ${formattedMainTextPreview} | Sample aria-label tombol article#1: [${formattedSampleLabels}].`,
         screenshotPath: debugScreenshotPath,
       });
     }
