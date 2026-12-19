@@ -55,12 +55,14 @@ export const rulesUpdateSchema = z
       .number()
       .int()
       .min(0, "Minimal 0 like per hari.")
-      .max(500, "Maksimal 500 like per hari."),
+      .max(500, "Maksimal 500 like per hari.")
+      .optional(),
     maxCommentsPerDay: z.coerce
       .number()
       .int()
       .min(0, "Minimal 0 komentar per hari.")
-      .max(200, "Maksimal 200 komentar per hari."),
+      .max(200, "Maksimal 200 komentar per hari.")
+      .optional(),
     commentProbability: z.coerce
       .number()
       .int()
@@ -70,12 +72,14 @@ export const rulesUpdateSchema = z
       .number()
       .int()
       .min(0, "Jam mulai minimal 0.")
-      .max(23, "Jam mulai maksimal 23."),
+      .max(23, "Jam mulai maksimal 23.")
+      .optional(),
     activeEndHour: z.coerce
       .number()
       .int()
       .min(0, "Jam selesai minimal 0.")
-      .max(23, "Jam selesai maksimal 23."),
+      .max(23, "Jam selesai maksimal 23.")
+      .optional(),
     minDelaySec: z.coerce
       .number()
       .int()

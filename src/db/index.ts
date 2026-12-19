@@ -41,16 +41,17 @@ declare global {
 
 const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
   name: string;
-  defaultValue: number;
+  definition: string;
 }> = [
-  { name: "burst_likes_min", defaultValue: 2 },
-  { name: "burst_likes_max", defaultValue: 5 },
-  { name: "burst_comments_min", defaultValue: 1 },
-  { name: "burst_comments_max", defaultValue: 2 },
-  { name: "action_delay_min_sec", defaultValue: 10 },
-  { name: "action_delay_max_sec", defaultValue: 25 },
-  { name: "cooldown_min_minutes", defaultValue: 2 },
-  { name: "cooldown_max_minutes", defaultValue: 5 },
+  { name: "burst_likes_min", definition: "INTEGER NOT NULL DEFAULT 2" },
+  { name: "burst_likes_max", definition: "INTEGER NOT NULL DEFAULT 5" },
+  { name: "burst_comments_min", definition: "INTEGER NOT NULL DEFAULT 1" },
+  { name: "burst_comments_max", definition: "INTEGER NOT NULL DEFAULT 2" },
+  { name: "action_delay_min_sec", definition: "INTEGER NOT NULL DEFAULT 10" },
+  { name: "action_delay_max_sec", definition: "INTEGER NOT NULL DEFAULT 25" },
+  { name: "cooldown_min_minutes", definition: "INTEGER NOT NULL DEFAULT 3" },
+  { name: "cooldown_max_minutes", definition: "INTEGER NOT NULL DEFAULT 8" },
+  { name: "next_run_at", definition: "TEXT" },
 ];
 
 function ensureSettingsColumns(sqlite: Database.Database): void {
@@ -62,7 +63,7 @@ function ensureSettingsColumns(sqlite: Database.Database): void {
   for (const col of SETTINGS_MIGRATION_COLUMNS) {
     if (!existingSet.has(col.name)) {
       sqlite.exec(
-        `ALTER TABLE settings ADD COLUMN ${col.name} INTEGER NOT NULL DEFAULT ${col.defaultValue}`
+        `ALTER TABLE settings ADD COLUMN ${col.name} ${col.definition}`
       );
     }
   }
@@ -102,8 +103,9 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       burst_comments_max INTEGER NOT NULL DEFAULT 2,
       action_delay_min_sec INTEGER NOT NULL DEFAULT 10,
       action_delay_max_sec INTEGER NOT NULL DEFAULT 25,
-      cooldown_min_minutes INTEGER NOT NULL DEFAULT 2,
-      cooldown_max_minutes INTEGER NOT NULL DEFAULT 5,
+      cooldown_min_minutes INTEGER NOT NULL DEFAULT 3,
+      cooldown_max_minutes INTEGER NOT NULL DEFAULT 8,
+      next_run_at TEXT,
       blacklist_keywords TEXT NOT NULL DEFAULT '[]',
       telegram_bot_token TEXT,
       telegram_chat_id TEXT
@@ -180,7 +182,7 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
           action_delay_min_sec, action_delay_max_sec,
           cooldown_min_minutes, cooldown_max_minutes,
           blacklist_keywords
-        ) VALUES (0, 25, 8, 30, 7, 22, 25, 75, 2, 5, 1, 2, 10, 25, 2, 5, ?)`
+        ) VALUES (0, 25, 8, 30, 7, 22, 25, 75, 2, 5, 1, 2, 10, 25, 3, 8, ?)`
       )
       .run(DEFAULT_BLACKLIST);
   }
@@ -277,8 +279,9 @@ export function getAppSettings(): schema.SettingsRow {
       burstCommentsMax: 2,
       actionDelayMinSec: 10,
       actionDelayMaxSec: 25,
-      cooldownMinMinutes: 2,
-      cooldownMaxMinutes: 5,
+      cooldownMinMinutes: 3,
+      cooldownMaxMinutes: 8,
+      nextRunAt: null,
       blacklistKeywords: DEFAULT_BLACKLIST,
     })
     .run();

@@ -105,11 +105,11 @@ export async function PUT(req: NextRequest) {
 
     db.update(settings)
       .set({
-        maxLikesPerDay: data.maxLikesPerDay,
-        maxCommentsPerDay: data.maxCommentsPerDay,
+        maxLikesPerDay: data.maxLikesPerDay ?? current.maxLikesPerDay,
+        maxCommentsPerDay: data.maxCommentsPerDay ?? current.maxCommentsPerDay,
         commentProbability: data.commentProbability,
-        activeStartHour: data.activeStartHour,
-        activeEndHour: data.activeEndHour,
+        activeStartHour: data.activeStartHour ?? current.activeStartHour,
+        activeEndHour: data.activeEndHour ?? current.activeEndHour,
         minDelaySec: data.minDelaySec ?? data.actionDelayMinSec,
         maxDelaySec: data.maxDelaySec ?? data.actionDelayMaxSec,
         burstLikesMin: data.burstLikesMin,
@@ -131,7 +131,7 @@ export async function PUT(req: NextRequest) {
 
     appendActivityLog({
       level: "INFO",
-      message: `Aturan & filter diperbarui (Kuota: ${updated.maxLikesPerDay} Like / ${updated.maxCommentsPerDay} Komentar, Gelombang: ${updated.burstLikesMin}–${updated.burstLikesMax} Like & ${updated.burstCommentsMin}–${updated.burstCommentsMax} Komentar, Jeda: ${updated.actionDelayMinSec}–${updated.actionDelayMaxSec} dtk, Istirahat: ${updated.cooldownMinMinutes}–${updated.cooldownMaxMinutes} mnt, Jam Aktif: ${String(updated.activeStartHour).padStart(2, "0")}:00–${String(updated.activeEndHour).padStart(2, "0")}:59).`,
+      message: `Aturan & filter diperbarui (Gelombang Acak: ${updated.burstLikesMin}–${updated.burstLikesMax} Like, ${updated.burstCommentsMin}–${updated.burstCommentsMax} Komentar | Jeda: ${updated.actionDelayMinSec}–${updated.actionDelayMaxSec} dtk | Istirahat: ${updated.cooldownMinMinutes}–${updated.cooldownMaxMinutes} mnt | Peluang Komentar: ${updated.commentProbability}%).`,
     });
 
     return NextResponse.json({

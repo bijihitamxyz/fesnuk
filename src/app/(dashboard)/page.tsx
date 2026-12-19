@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
   Clock,
   ExternalLink,
-  Gauge,
   Image as ImageIcon,
   MessageSquare,
   Play,
@@ -33,21 +33,21 @@ interface DashboardPayload {
   };
   worker: {
     isEnabled: boolean;
-    activeStartHour: number;
-    activeEndHour: number;
-    isWithinSchedule: boolean;
     commentProbability: number;
-    minDelaySec: number;
-    maxDelaySec: number;
+    burstLikesMin: number;
+    burstLikesMax: number;
+    burstCommentsMin: number;
+    burstCommentsMax: number;
+    actionDelayMinSec: number;
+    actionDelayMaxSec: number;
+    cooldownMinMinutes: number;
+    cooldownMaxMinutes: number;
+    nextRunAt: string | null;
   };
   stats: {
     likesToday: number;
     commentsToday: number;
     skippedToday: number;
-    maxLikesPerDay: number;
-    maxCommentsPerDay: number;
-    remainingLikes: number;
-    remainingComments: number;
   };
   activeLlm: {
     provider: string;
@@ -73,6 +73,31 @@ function formatDateTime(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function formatNextWaveEstimate(
+  nextRunAt: string | null,
+  serverTimeIso: string
+): string | null {
+  if (!nextRunAt) return null;
+  const targetMs = Date.parse(nextRunAt);
+  if (Number.isNaN(targetMs)) return null;
+
+  const nowMs = Date.parse(serverTimeIso);
+  const referenceMs = Number.isNaN(nowMs) ? Date.now() : nowMs;
+  const diffMs = targetMs - referenceMs;
+
+  const timeLabel = new Date(targetMs).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  if (diffMs <= 0) {
+    return `sekitar ${timeLabel} (segera dimulai)`;
+  }
+
+  const remainingMin = Math.max(1, Math.ceil(diffMs / 60_000));
+  return `sekitar ${timeLabel} (±${remainingMin} menit lagi)`;
 }
 
 export default function DashboardPage() {
@@ -131,8 +156,8 @@ export default function DashboardPage() {
       <div className="space-y-6">
         <div className="h-8 w-56 animate-pulse rounded bg-neutral-200" />
         <div className="h-28 animate-pulse rounded-lg border border-neutral-200 bg-white" />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {[1, 2, 3, 4].map((i) => (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {[1, 2, 3].map((i) => (
             <div
               key={i}
               className="h-28 animate-pulse rounded-lg border border-neutral-200 bg-white"
@@ -149,6 +174,11 @@ export default function DashboardPage() {
       : data.account.status
     : "STOPPED";
 
+  const nextWaveEstimate =
+    data && effectiveStatus === "IDLE" && data.worker.isEnabled
+      ? formatNextWaveEstimate(data.worker.nextRunAt, data.serverTimeIso)
+      : null;
+
   return (
     <div className="space-y-6">
       {/* Left-aligned Header */}
@@ -158,7 +188,7 @@ export default function DashboardPage() {
             Dashboard
           </h1>
           <p className="mt-0.5 text-sm text-neutral-500">
-            Status otomasi beranda Facebook, ringkasan kuota harian, dan log aktivitas real-time.
+            Status otomasi beranda Facebook, pola gelombang acak, dan log aktivitas real-time.
           </p>
         </div>
 
@@ -216,13 +246,26 @@ export default function DashboardPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500">
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5 text-neutral-700" strokeWidth={1.75} />
-                  Jam Aktif:{" "}
-                  {String(data.worker.activeStartHour).padStart(2, "0")}:00–
-                  {String(data.worker.activeEndHour).padStart(2, "0")}:59 (
-                  {data.worker.isWithinSchedule ? "Dalam Jadwal" : "Di Luar Jadwal"})
+                <span className="inline-flex items-center gap-1 text-neutral-700">
+                  <Activity className="h-3.5 w-3.5 text-neutral-700" strokeWidth={1.75} />
+                  Mode Gelombang Acak:{" "}
+                  <strong className="font-medium text-neutral-900">
+                    {data.worker.burstLikesMin}–{data.worker.burstLikesMax} Like,{" "}
+                    {data.worker.burstCommentsMin}–{data.worker.burstCommentsMax} Komentar
+                  </strong>{" "}
+                  | Istirahat{" "}
+                  <strong className="font-medium text-neutral-900">
+                    {data.worker.cooldownMinMinutes}–{data.worker.cooldownMaxMinutes} menit
+                  </strong>
                 </span>
+                {effectiveStatus === "IDLE" && data.worker.isEnabled && (
+                  <span className="inline-flex items-center gap-1 text-neutral-700">
+                    <Clock className="h-3.5 w-3.5 text-neutral-700" strokeWidth={1.75} />
+                    {nextWaveEstimate
+                      ? `Gelombang berikutnya: ${nextWaveEstimate}`
+                      : "Menyiapkan gelombang berikutnya..."}
+                  </span>
+                )}
                 <span>
                   Cookies:{" "}
                   <strong className="font-medium text-neutral-800">
@@ -267,9 +310,9 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* 2x2 Summary Grid */}
+      {/* Summary Grid */}
       {data && (
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="card-surface p-5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -282,7 +325,7 @@ export default function DashboardPage() {
                 {data.stats.likesToday}
               </span>
               <span className="text-xs text-neutral-500">
-                / batas {data.stats.maxLikesPerDay}
+                interaksi hari ini
               </span>
             </div>
           </div>
@@ -299,7 +342,7 @@ export default function DashboardPage() {
                 {data.stats.commentsToday}
               </span>
               <span className="text-xs text-neutral-500">
-                / batas {data.stats.maxCommentsPerDay} ({data.worker.commentProbability}% peluang)
+                komentar AI ({data.worker.commentProbability}% peluang)
               </span>
             </div>
           </div>
@@ -318,30 +361,6 @@ export default function DashboardPage() {
               <span className="text-xs text-neutral-500">
                 iklan / blacklist / dilewati hari ini
               </span>
-            </div>
-          </div>
-
-          <div className="card-surface p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Sisa Kuota Hari Ini
-              </span>
-              <Gauge className="h-4 w-4 text-neutral-900" strokeWidth={1.75} />
-            </div>
-            <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <div>
-                <span className="text-3xl font-semibold tracking-tight text-neutral-900">
-                  {data.stats.remainingLikes}
-                </span>
-                <span className="ml-1.5 text-xs text-neutral-500">Like</span>
-              </div>
-              <span className="text-neutral-300">·</span>
-              <div>
-                <span className="text-3xl font-semibold tracking-tight text-neutral-900">
-                  {data.stats.remainingComments}
-                </span>
-                <span className="ml-1.5 text-xs text-neutral-500">Komentar</span>
-              </div>
             </div>
           </div>
         </section>

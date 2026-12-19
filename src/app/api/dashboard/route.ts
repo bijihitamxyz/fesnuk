@@ -5,7 +5,7 @@ import { activityLogs, llmConfigs } from "@/db/schema";
 import { isRequestAuthenticated } from "@/lib/auth";
 import { getEncryptedFieldStatus } from "@/lib/crypto";
 import { LLM_PROVIDER_PRESETS } from "@/lib/llm";
-import { getDailyStatsSummary, isWithinActiveHours } from "@/lib/quota";
+import { getDailyStatsSummary } from "@/lib/quota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,15 +51,7 @@ export async function GET(req: NextRequest) {
       },
       worker: {
         isEnabled: appSettings.isEnabled,
-        activeStartHour: appSettings.activeStartHour,
-        activeEndHour: appSettings.activeEndHour,
-        isWithinSchedule: isWithinActiveHours(
-          appSettings.activeStartHour,
-          appSettings.activeEndHour
-        ),
         commentProbability: appSettings.commentProbability,
-        minDelaySec: appSettings.minDelaySec,
-        maxDelaySec: appSettings.maxDelaySec,
         burstLikesMin: appSettings.burstLikesMin,
         burstLikesMax: appSettings.burstLikesMax,
         burstCommentsMin: appSettings.burstCommentsMin,
@@ -68,6 +60,7 @@ export async function GET(req: NextRequest) {
         actionDelayMaxSec: appSettings.actionDelayMaxSec,
         cooldownMinMinutes: appSettings.cooldownMinMinutes,
         cooldownMaxMinutes: appSettings.cooldownMaxMinutes,
+        nextRunAt: appSettings.nextRunAt ?? null,
       },
       stats,
       activeLlm: activeLlm

@@ -1,15 +1,11 @@
 import { gte } from "drizzle-orm";
-import { getAppSettings, getDb } from "@/db";
+import { getDb } from "@/db";
 import { interactedPosts } from "@/db/schema";
 
 export interface DailyStatsSummary {
   likesToday: number;
   commentsToday: number;
   skippedToday: number;
-  maxLikesPerDay: number;
-  maxCommentsPerDay: number;
-  remainingLikes: number;
-  remainingComments: number;
   startOfDayIso: string;
 }
 
@@ -26,22 +22,8 @@ export function getStartOfTodayIso(now: Date = new Date()): string {
   return start.toISOString();
 }
 
-export function isWithinActiveHours(
-  startHour: number,
-  endHour: number,
-  now: Date = new Date()
-): boolean {
-  const currentHour = now.getHours();
-  if (startHour <= endHour) {
-    return currentHour >= startHour && currentHour <= endHour;
-  }
-  // Supports overnight schedules such as 22:00 - 05:59
-  return currentHour >= startHour || currentHour <= endHour;
-}
-
 export function getDailyStatsSummary(now: Date = new Date()): DailyStatsSummary {
   const db = getDb();
-  const appSettings = getAppSettings();
   const startOfDayIso = getStartOfTodayIso(now);
 
   const rows = db
@@ -69,13 +51,6 @@ export function getDailyStatsSummary(now: Date = new Date()): DailyStatsSummary 
     likesToday,
     commentsToday,
     skippedToday,
-    maxLikesPerDay: appSettings.maxLikesPerDay,
-    maxCommentsPerDay: appSettings.maxCommentsPerDay,
-    remainingLikes: Math.max(0, appSettings.maxLikesPerDay - likesToday),
-    remainingComments: Math.max(
-      0,
-      appSettings.maxCommentsPerDay - commentsToday
-    ),
     startOfDayIso,
   };
 }

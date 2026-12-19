@@ -16,8 +16,8 @@ export const DEFAULT_RHYTHM_CONFIG: RhythmConfig = {
   burstCommentsMax: 2,
   actionDelayMinSec: 10,
   actionDelayMaxSec: 25,
-  cooldownMinMinutes: 2,
-  cooldownMaxMinutes: 5,
+  cooldownMinMinutes: 3,
+  cooldownMaxMinutes: 8,
 };
 
 export interface RhythmRiskAssessment {
@@ -28,6 +28,7 @@ export interface RhythmRiskAssessment {
 }
 
 const SAFE_MIN_ACTION_DELAY_SEC = 8;
+const SAFE_MIN_COOLDOWN_MINUTES = 2;
 const SAFE_MAX_LIKES_PER_MIN = 5;
 const SAFE_MAX_COMMENTS_PER_MIN = 2;
 
@@ -57,6 +58,12 @@ export function evaluateRhythmRisk(config: RhythmConfig): RhythmRiskAssessment {
   if (actionDelayMinSec < SAFE_MIN_ACTION_DELAY_SEC) {
     reasons.push(
       `Jeda antar-aksi minimum (${actionDelayMinSec} detik) di bawah ${SAFE_MIN_ACTION_DELAY_SEC} detik.`
+    );
+  }
+
+  if (cooldownMinMinutes < SAFE_MIN_COOLDOWN_MINUTES) {
+    reasons.push(
+      `Istirahat antar-gelombang minimum (${cooldownMinMinutes} menit) di bawah ${SAFE_MIN_COOLDOWN_MINUTES} menit.`
     );
   }
 
@@ -105,9 +112,6 @@ export interface BurstTargetInput {
   burstLikesMax: number;
   burstCommentsMin: number;
   burstCommentsMax: number;
-  remainingLikes: number;
-  remainingComments: number;
-  unlimitedQuota?: boolean;
   rollInt: (min: number, max: number) => number;
 }
 
@@ -117,9 +121,9 @@ export interface BurstTargetResult {
 }
 
 /**
- * Rolls randomized like/comment targets for a single wave, capped by remaining
- * daily quota when unlimitedQuota is disabled, and ensuring targetComments <= targetLikes
- * since comments are always paired with a like (LIKE_AND_COMMENT).
+ * Rolls randomized like/comment targets for a single wave, ensuring
+ * targetComments <= targetLikes since comments are always paired with a like
+ * (LIKE_AND_COMMENT).
  */
 export function computeBurstTargets(input: BurstTargetInput): BurstTargetResult {
   const likesLow = Math.max(0, Math.floor(input.burstLikesMin));
@@ -127,22 +131,11 @@ export function computeBurstTargets(input: BurstTargetInput): BurstTargetResult 
   const commentsLow = Math.max(0, Math.floor(input.burstCommentsMin));
   const commentsHigh = Math.max(commentsLow, Math.floor(input.burstCommentsMax));
 
-  const rawTargetLikes = Math.max(0, input.rollInt(likesLow, likesHigh));
+  const targetLikes = Math.max(0, input.rollInt(likesLow, likesHigh));
   const rawTargetComments = Math.max(0, input.rollInt(commentsLow, commentsHigh));
-
-  const unlimited = Boolean(input.unlimitedQuota);
-  const safeRemainingLikes = Math.max(0, Math.floor(input.remainingLikes));
-  const safeRemainingComments = Math.max(0, Math.floor(input.remainingComments));
-
-  const targetLikes = unlimited
-    ? rawTargetLikes
-    : Math.min(rawTargetLikes, safeRemainingLikes);
-  const cappedComments = unlimited
-    ? rawTargetComments
-    : Math.min(rawTargetComments, safeRemainingComments);
 
   return {
     targetLikes,
-    targetComments: Math.min(cappedComments, targetLikes),
+    targetComments: Math.min(rawTargetComments, targetLikes),
   };
 }

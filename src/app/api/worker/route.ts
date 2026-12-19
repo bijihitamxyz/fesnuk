@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       }
 
       db.update(settings)
-        .set({ isEnabled: true })
+        .set({ isEnabled: true, nextRunAt: null })
         .where(eq(settings.id, appSettings.id))
         .run();
 
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
       appendActivityLog({
         level: "INFO",
         message:
-          "Worker diaktifkan melalui Dashboard. Menunggu siklus penjadwalan beranda.",
+          "Worker diaktifkan melalui Dashboard. Memulai gelombang pertama tanpa menunggu cooldown.",
       });
 
       return NextResponse.json({
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
 
     // action === "stop"
     db.update(settings)
-      .set({ isEnabled: false })
+      .set({ isEnabled: false, nextRunAt: null })
       .where(eq(settings.id, appSettings.id))
       .run();
 

@@ -19,13 +19,7 @@ import {
 interface RulesDto {
   id: number;
   isEnabled: boolean;
-  maxLikesPerDay: number;
-  maxCommentsPerDay: number;
   commentProbability: number;
-  activeStartHour: number;
-  activeEndHour: number;
-  minDelaySec: number;
-  maxDelaySec: number;
   burstLikesMin: number;
   burstLikesMax: number;
   burstCommentsMin: number;
@@ -40,18 +34,12 @@ interface RulesDto {
   telegramChatId: string;
 }
 
-const HOURS = Array.from({ length: 24 }, (_, idx) => idx);
-
 export default function RulesFilterPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingTg, setTestingTg] = useState(false);
 
-  const [maxLikesPerDay, setMaxLikesPerDay] = useState(25);
-  const [maxCommentsPerDay, setMaxCommentsPerDay] = useState(8);
   const [commentProbability, setCommentProbability] = useState(30);
-  const [activeStartHour, setActiveStartHour] = useState(7);
-  const [activeEndHour, setActiveEndHour] = useState(22);
   const [burstLikesMin, setBurstLikesMin] = useState(
     DEFAULT_RHYTHM_CONFIG.burstLikesMin
   );
@@ -96,11 +84,7 @@ export default function RulesFilterPage() {
         if (!res.ok) return;
         const data = (await res.json()) as { rules: RulesDto };
         const r = data.rules;
-        setMaxLikesPerDay(r.maxLikesPerDay);
-        setMaxCommentsPerDay(r.maxCommentsPerDay);
         setCommentProbability(r.commentProbability);
-        setActiveStartHour(r.activeStartHour);
-        setActiveEndHour(r.activeEndHour);
         setBurstLikesMin(r.burstLikesMin);
         setBurstLikesMax(r.burstLikesMax);
         setBurstCommentsMin(r.burstCommentsMin);
@@ -186,11 +170,7 @@ export default function RulesFilterPage() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          maxLikesPerDay,
-          maxCommentsPerDay,
           commentProbability,
-          activeStartHour,
-          activeEndHour,
           burstLikesMin,
           burstLikesMax,
           burstCommentsMin,
@@ -260,7 +240,7 @@ export default function RulesFilterPage() {
           Aturan &amp; Filter Interaksi
         </h1>
         <p className="mt-0.5 text-sm text-neutral-500">
-          Atur batas aman aktivitas harian, jam operasional manusiawi, filter kata kunci negatif, dan alert Telegram.
+          Atur pola gelombang acak (burst &amp; cooldown), peluang komentar AI, filter kata kunci blacklist, dan alert Telegram.
         </p>
       </div>
 
@@ -280,137 +260,7 @@ export default function RulesFilterPage() {
       )}
 
       <form onSubmit={handleSave} className="space-y-6">
-        {/* Kuota & Probabilitas */}
-        <section className="card-surface space-y-5 p-6">
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
-              Kuota Harian &amp; Peluang Komentar
-            </h2>
-            <p className="text-xs text-neutral-500">
-              Membatasi jumlah aksi harian agar pola interaksi menyerupai pengguna manusia asli.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-            <div>
-              <label htmlFor="max-likes" className="label-base">
-                Batas Like / Hari
-              </label>
-              <input
-                id="max-likes"
-                type="number"
-                min={0}
-                max={500}
-                disabled={loading}
-                value={maxLikesPerDay}
-                onChange={(e) => setMaxLikesPerDay(Number(e.target.value))}
-                className="input-base"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="max-comments" className="label-base">
-                Batas Komentar / Hari
-              </label>
-              <input
-                id="max-comments"
-                type="number"
-                min={0}
-                max={200}
-                disabled={loading}
-                value={maxCommentsPerDay}
-                onChange={(e) => setMaxCommentsPerDay(Number(e.target.value))}
-                className="input-base"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="comment-prob" className="label-base">
-                Probabilitas Komentar ({commentProbability}%)
-              </label>
-              <div className="flex items-center gap-3 pt-1">
-                <input
-                  id="comment-prob"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  disabled={loading}
-                  value={commentProbability}
-                  onChange={(e) =>
-                    setCommentProbability(Number(e.target.value))
-                  }
-                  className="h-2 w-full cursor-pointer accent-neutral-900"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  disabled={loading}
-                  value={commentProbability}
-                  onChange={(e) =>
-                    setCommentProbability(Number(e.target.value))
-                  }
-                  className="input-base !w-20 text-center"
-                />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Jam Aktif */}
-        <section className="card-surface space-y-5 p-6">
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
-              Rentang Jam Aktif
-            </h2>
-            <p className="text-xs text-neutral-500">
-              Worker otomatis beristirahat (`IDLE`) di luar jam operasional yang dipilih.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="start-hour" className="label-base">
-                Jam Mulai Aktif
-              </label>
-              <select
-                id="start-hour"
-                disabled={loading}
-                value={activeStartHour}
-                onChange={(e) => setActiveStartHour(Number(e.target.value))}
-                className="input-base"
-              >
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, "0")}:00
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="end-hour" className="label-base">
-                Jam Selesai Aktif (Inklusif)
-              </label>
-              <select
-                id="end-hour"
-                disabled={loading}
-                value={activeEndHour}
-                onChange={(e) => setActiveEndHour(Number(e.target.value))}
-                className="input-base"
-              >
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, "0")}:59
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </section>
-
-        {/* Ritme & Gelombang Acak */}
+        {/* Pengaturan Gelombang Acak */}
         <section className="card-surface space-y-5 p-6">
           <div className="flex items-start gap-2.5">
             <Activity
@@ -419,10 +269,10 @@ export default function RulesFilterPage() {
             />
             <div>
               <h2 className="text-sm font-semibold text-neutral-900">
-                Ritme &amp; Gelombang Acak
+                Pengaturan Gelombang Acak
               </h2>
               <p className="text-xs text-neutral-500">
-                Setiap siklus akan mengocok target aksi acak (burst), memberi jeda acak antar-aksi, lalu beristirahat secara acak sebelum gelombang berikutnya.
+                Selama worker aktif, setiap gelombang akan mengocok target aksi acak, memberi jeda acak antar-aksi, lalu beristirahat secara acak sebelum gelombang berikutnya dimulai.
               </p>
             </div>
           </div>
@@ -625,7 +475,7 @@ export default function RulesFilterPage() {
               />
               <div className="space-y-1">
                 <p className="font-semibold">
-                  Peringatan ritme terlalu cepat (berisiko memicu checkpoint Facebook):
+                  Catatan peringatan ritme terlalu cepat (berisiko memicu checkpoint Facebook):
                 </p>
                 <ul className="list-disc space-y-0.5 pl-4 text-amber-800">
                   {rhythmRisk.reasons.map((reason) => (
@@ -633,11 +483,55 @@ export default function RulesFilterPage() {
                   ))}
                 </ul>
                 <p className="text-[11px] text-amber-700">
-                  Pengaturan ini tetap bisa disimpan, namun disarankan menjaga jeda minimal 8 detik dan kecepatan puncak di bawah 5 like + 2 komentar per menit.
+                  Pengaturan ini tetap bisa disimpan, namun disarankan menjaga jeda antar-aksi minimal 8 detik dan istirahat antar-gelombang minimal 2 menit.
                 </p>
               </div>
             </div>
           )}
+        </section>
+
+        {/* Peluang Komentar */}
+        <section className="card-surface space-y-4 p-6">
+          <div>
+            <h2 className="text-sm font-semibold text-neutral-900">
+              Peluang Komentar AI
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Menentukan seberapa sering postingan yang disukai juga mendapat komentar AI hingga target komentar gelombang terpenuhi (0% untuk mode Like saja).
+            </p>
+          </div>
+
+          <div className="max-w-md">
+            <label htmlFor="comment-prob" className="label-base">
+              Probabilitas Komentar ({commentProbability}%)
+            </label>
+            <div className="flex items-center gap-3 pt-1">
+              <input
+                id="comment-prob"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={loading}
+                value={commentProbability}
+                onChange={(e) =>
+                  setCommentProbability(Number(e.target.value))
+                }
+                className="h-2 w-full cursor-pointer accent-neutral-900"
+              />
+              <input
+                type="number"
+                min={0}
+                max={100}
+                disabled={loading}
+                value={commentProbability}
+                onChange={(e) =>
+                  setCommentProbability(Number(e.target.value))
+                }
+                className="input-base !w-20 text-center"
+              />
+            </div>
+          </div>
         </section>
 
         {/* Blacklist Keywords */}
