@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, KeyRound, Lock } from "lucide-react";
+import { AlertCircle, ArrowRight, KeyRound, Loader2, Terminal } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -48,28 +48,25 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#FAFAFA] px-4 py-12">
+    <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12">
       <div className="w-full max-w-sm">
-        <div className="card-surface p-7">
-          <div className="mb-6 text-left">
-            <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-md border border-neutral-200 bg-neutral-50">
-              <Lock className="h-4 w-4 text-neutral-900" strokeWidth={1.75} />
+        <div className="card-surface p-6 sm:p-7">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-white">
+              <Terminal className="h-5 w-5" strokeWidth={1.75} />
             </div>
-            <h1 className="text-lg font-semibold tracking-tight text-neutral-900">
-              Masuk ke Dashboard
-            </h1>
-            <p className="mt-1 text-xs leading-relaxed text-neutral-500">
-              Masukkan password akses dari konfigurasi{" "}
-              <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-800">
-                DASHBOARD_PASSWORD
-              </code>{" "}
-              untuk mengelola otomasi Facebook.
-            </p>
+            <div>
+              <h1 className="text-base font-semibold tracking-tight text-zinc-950">
+                FESNUK Kit
+              </h1>
+              <p className="text-xs text-zinc-500">Automation Console</p>
+            </div>
           </div>
 
           {error && (
-            <div className="mb-4 rounded-md border border-neutral-900 bg-neutral-50 px-3 py-2.5 text-xs text-neutral-900">
-              {error}
+            <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>{error}</span>
             </div>
           )}
 
@@ -80,7 +77,7 @@ export default function LoginPage() {
               </label>
               <div className="relative">
                 <KeyRound
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500"
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
                   strokeWidth={1.75}
                 />
                 <input
@@ -90,10 +87,17 @@ export default function LoginPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Masukkan password dashboard"
-                  className="input-base pl-9"
+                  placeholder="Masukkan password console"
+                  className="input-base pl-10"
                 />
               </div>
+              <p className="helper-text">
+                Gunakan password dari{" "}
+                <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[11px] text-zinc-700">
+                  DASHBOARD_PASSWORD
+                </code>{" "}
+                di server.
+              </p>
             </div>
 
             <button
@@ -101,9 +105,16 @@ export default function LoginPage() {
               disabled={loading || !password.trim()}
               className="btn-primary w-full"
             >
-              <span>{loading ? "Memverifikasi..." : "Masuk"}</span>
-              {!loading && (
-                <ArrowRight className="h-4 w-4 text-white" strokeWidth={1.75} />
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                  <span>Memverifikasi...</span>
+                </>
+              ) : (
+                <>
+                  <span>Masuk Console</span>
+                  <ArrowRight className="h-4 w-4 text-white" strokeWidth={1.75} />
+                </>
               )}
             </button>
           </form>

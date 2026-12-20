@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { X, ExternalLink } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 
 export function resolveScreenshotApiUrl(screenshotPath: string): string {
   const clean =
@@ -52,40 +52,40 @@ export function ScreenshotModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-3 backdrop-blur-[2px] sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-xl"
+        className="w-full max-w-4xl overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3.5">
-          <div className="min-w-0 pr-4">
-            <h3 className="truncate text-sm font-semibold text-neutral-900">
-              Preview Tangkapan Layar Browser
+        <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-zinc-950">
+              Preview Screenshot
             </h3>
             {(caption || timestamp) && (
-              <p className="mt-0.5 truncate text-xs text-neutral-500">
-                {timestamp ? `${timestamp} — ` : ""}
+              <p className="mt-0.5 truncate text-xs text-zinc-500">
+                {timestamp ? `${timestamp} · ` : ""}
                 {caption}
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <a
               href={imgSrc}
               target="_blank"
               rel="noreferrer"
-              className="btn-secondary !px-2.5 !py-1.5 text-xs"
-              title="Buka ukuran penuh"
+              className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
+              title="Buka di tab baru"
             >
-              <ExternalLink className="h-3.5 w-3.5 text-neutral-900" strokeWidth={1.75} />
+              <ExternalLink className="h-3.5 w-3.5 text-zinc-700" strokeWidth={1.75} />
               <span>Tab Baru</span>
             </a>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-neutral-200 p-1.5 text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
               aria-label="Tutup modal"
             >
               <X className="h-4 w-4" strokeWidth={1.75} />
@@ -93,12 +93,12 @@ export function ScreenshotModal({
           </div>
         </div>
 
-        <div className="max-h-[75vh] overflow-auto bg-neutral-100 p-4">
+        <div className="max-h-[76vh] overflow-auto bg-zinc-100 p-3 sm:p-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={imgSrc}
             alt={caption || "Screenshot aktivitas worker"}
-            className="mx-auto h-auto max-w-full rounded border border-neutral-300 bg-white"
+            className="mx-auto h-auto max-w-full rounded-xl border border-zinc-200 bg-white"
           />
         </div>
       </div>

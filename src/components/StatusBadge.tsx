@@ -10,42 +10,54 @@ const WORKER_STATUS_LABELS: Record<AccountStatus, string> = {
 
 export function WorkerStatusBadge({ status }: { status: AccountStatus }) {
   const styles: Record<AccountStatus, string> = {
-    RUNNING: "bg-neutral-900 text-white border-neutral-900",
-    IDLE: "bg-neutral-100 text-neutral-800 border-neutral-300",
-    STOPPED: "bg-white text-neutral-500 border-neutral-300",
-    CHECKPOINT: "bg-neutral-900 text-white border-neutral-900 ring-2 ring-neutral-300",
-    ERROR: "bg-neutral-200 text-neutral-900 border-neutral-400",
+    RUNNING: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    IDLE: "bg-amber-50 text-amber-700 border-amber-200",
+    STOPPED: "bg-zinc-100 text-zinc-600 border-zinc-200",
+    CHECKPOINT: "bg-rose-50 text-rose-700 border-rose-200",
+    ERROR: "bg-rose-50 text-rose-700 border-rose-200",
   };
 
   const dotStyles: Record<AccountStatus, string> = {
-    RUNNING: "bg-white animate-pulse",
-    IDLE: "bg-neutral-600",
-    STOPPED: "bg-neutral-400",
-    CHECKPOINT: "bg-white",
-    ERROR: "bg-neutral-800",
+    RUNNING: "bg-emerald-500",
+    IDLE: "bg-amber-500",
+    STOPPED: "bg-zinc-400",
+    CHECKPOINT: "bg-rose-500",
+    ERROR: "bg-rose-500",
   };
+
+  const isRunning = status === "RUNNING";
+  const isCheckpoint = status === "CHECKPOINT";
 
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-semibold tracking-wider ${styles[status] || styles.STOPPED}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-wide ${styles[status] || styles.STOPPED}`}
     >
-      <span className={`h-2 w-2 rounded-full ${dotStyles[status] || dotStyles.STOPPED}`} />
-      {WORKER_STATUS_LABELS[status] ?? status}
+      <span className="relative flex h-2 w-2">
+        {(isRunning || isCheckpoint) && (
+          <span
+            className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${dotStyles[status]}`}
+          />
+        )}
+        <span
+          className={`relative inline-flex h-2 w-2 rounded-full ${dotStyles[status] || dotStyles.STOPPED}`}
+        />
+      </span>
+      <span>{WORKER_STATUS_LABELS[status] ?? status}</span>
     </span>
   );
 }
 
 export function LogLevelBadge({ level }: { level: LogLevel }) {
   const styles: Record<LogLevel, string> = {
-    INFO: "border-neutral-200 bg-neutral-50 text-neutral-700",
-    WARN: "border-neutral-300 bg-neutral-100 text-neutral-900",
-    ERROR: "border-neutral-800 bg-neutral-800 text-white",
-    CHECKPOINT: "border-black bg-black text-white",
+    INFO: "border-zinc-200 bg-zinc-100 text-zinc-700",
+    WARN: "border-amber-200 bg-amber-50 text-amber-700",
+    ERROR: "border-rose-200 bg-rose-50 text-rose-700",
+    CHECKPOINT: "border-rose-600 bg-rose-600 text-white",
   };
 
   return (
     <span
-      className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-mono font-medium uppercase tracking-tight ${styles[level] || styles.INFO}`}
+      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-tight ${styles[level] || styles.INFO}`}
     >
       {level}
     </span>

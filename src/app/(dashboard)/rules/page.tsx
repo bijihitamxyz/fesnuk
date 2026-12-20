@@ -3,18 +3,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Activity,
+  AlertCircle,
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Loader2,
   Plus,
   Save,
   Send,
   X,
 } from "lucide-react";
-import {
-  DEFAULT_RHYTHM_CONFIG,
-  evaluateRhythmRisk,
-} from "@/lib/rhythm";
+import { DEFAULT_RHYTHM_CONFIG, evaluateRhythmRisk } from "@/lib/rhythm";
 
 interface RulesDto {
   id: number;
@@ -213,7 +212,7 @@ export default function RulesFilterPage() {
       setClearTelegramBotToken(false);
       setFeedback({
         type: "ok",
-        text: "Aturan interaksi, kata kunci blacklist, dan pengaturan Telegram berhasil disimpan.",
+        text: "Aturan gelombang, blacklist, dan notifikasi Telegram berhasil disimpan.",
       });
     } catch {
       setFeedback({ type: "err", text: "Gagal menghubungi server." });
@@ -234,59 +233,65 @@ export default function RulesFilterPage() {
   });
 
   return (
-    <div className="space-y-6">
-      <div className="text-left">
-        <h1 className="text-xl font-semibold tracking-tight text-neutral-900">
-          Aturan &amp; Filter Interaksi
+    <div className="space-y-4 sm:space-y-5">
+      <header>
+        <h1 className="text-lg font-semibold tracking-tight text-zinc-950 sm:text-xl">
+          Aturan &amp; Filter
         </h1>
-        <p className="mt-0.5 text-sm text-neutral-500">
-          Atur pola gelombang acak (burst &amp; cooldown), peluang komentar AI, filter kata kunci blacklist, dan alert Telegram.
+        <p className="mt-0.5 text-xs text-zinc-500 sm:text-sm">
+          Atur pola gelombang acak, peluang komentar AI, blacklist kata kunci, dan alert Telegram.
         </p>
-      </div>
+      </header>
 
       {feedback && (
         <div
-          className={`flex items-center gap-2.5 rounded-lg border p-4 text-sm ${
+          className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
             feedback.type === "ok"
-              ? "border-neutral-300 bg-white text-neutral-900"
-              : "border-neutral-900 bg-neutral-50 font-medium text-neutral-900"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
           }`}
         >
-          {feedback.type === "ok" && (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-neutral-900" strokeWidth={1.75} />
+          {feedback.type === "ok" ? (
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+              strokeWidth={1.75}
+            />
+          ) : (
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+              strokeWidth={1.75}
+            />
           )}
           <span>{feedback.text}</span>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form onSubmit={handleSave} className="space-y-4 sm:space-y-5">
         {/* Pengaturan Gelombang Acak */}
-        <section className="card-surface space-y-5 p-6">
+        <section className="card-surface space-y-4 p-4 sm:p-6">
           <div className="flex items-start gap-2.5">
             <Activity
-              className="mt-0.5 h-4 w-4 shrink-0 text-neutral-900"
+              className="mt-0.5 h-4 w-4 shrink-0 text-zinc-900"
               strokeWidth={1.75}
             />
             <div>
-              <h2 className="text-sm font-semibold text-neutral-900">
-                Pengaturan Gelombang Acak
+              <h2 className="text-sm font-semibold text-zinc-950">
+                Pola Gelombang Acak
               </h2>
-              <p className="text-xs text-neutral-500">
-                Selama worker aktif, setiap gelombang akan mengocok target aksi acak, memberi jeda acak antar-aksi, lalu beristirahat secara acak sebelum gelombang berikutnya dimulai.
+              <p className="text-xs text-zinc-500">
+                Target aksi, jeda antar-aksi, dan cooldown diacak alami di tiap gelombang.
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <span className="label-base block">
-                Like per Gelombang (Min – Max)
-              </span>
-              <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <span className="label-base">Like per Gelombang (Min – Max)</span>
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label
                     htmlFor="burst-likes-min"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Minimum
                   </label>
@@ -298,13 +303,13 @@ export default function RulesFilterPage() {
                     disabled={loading}
                     value={burstLikesMin}
                     onChange={(e) => setBurstLikesMin(Number(e.target.value))}
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="burst-likes-max"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Maksimum
                   </label>
@@ -316,21 +321,21 @@ export default function RulesFilterPage() {
                     disabled={loading}
                     value={burstLikesMax}
                     onChange={(e) => setBurstLikesMax(Number(e.target.value))}
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <span className="label-base block">
+            <div>
+              <span className="label-base">
                 Komentar per Gelombang (Min – Max)
               </span>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label
                     htmlFor="burst-comments-min"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Minimum
                   </label>
@@ -344,13 +349,13 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setBurstCommentsMin(Number(e.target.value))
                     }
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="burst-comments-max"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Maksimum
                   </label>
@@ -364,21 +369,21 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setBurstCommentsMax(Number(e.target.value))
                     }
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <span className="label-base block">
-                Jeda Antar-Aksi dalam detik (Min – Max)
+            <div>
+              <span className="label-base">
+                Jeda Antar-Aksi dalam Detik (Min – Max)
               </span>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label
                     htmlFor="action-delay-min"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Minimum (dtk)
                   </label>
@@ -392,13 +397,13 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setActionDelayMinSec(Number(e.target.value))
                     }
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="action-delay-max"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Maksimum (dtk)
                   </label>
@@ -412,21 +417,21 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setActionDelayMaxSec(Number(e.target.value))
                     }
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <span className="label-base block">
-                Istirahat Antar-Gelombang dalam menit (Min – Max)
+            <div>
+              <span className="label-base">
+                Istirahat Antar-Gelombang dalam Menit (Min – Max)
               </span>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label
                     htmlFor="cooldown-min"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Minimum (mnt)
                   </label>
@@ -440,13 +445,13 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setCooldownMinMinutes(Number(e.target.value))
                     }
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="cooldown-max"
-                    className="mb-1 block text-[11px] font-medium text-neutral-500"
+                    className="mb-1 block text-[11px] font-medium text-zinc-500"
                   >
                     Maksimum (mnt)
                   </label>
@@ -460,7 +465,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setCooldownMaxMinutes(Number(e.target.value))
                     }
-                    className="input-base"
+                    className="input-base tabular-nums"
                   />
                 </div>
               </div>
@@ -468,14 +473,14 @@ export default function RulesFilterPage() {
           </div>
 
           {rhythmRisk.isTooFast && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
               <AlertTriangle
-                className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
                 strokeWidth={1.75}
               />
               <div className="space-y-1">
                 <p className="font-semibold">
-                  Catatan peringatan ritme terlalu cepat (berisiko memicu checkpoint Facebook):
+                  Ritme terlalu cepat berisiko memicu checkpoint Facebook:
                 </p>
                 <ul className="list-disc space-y-0.5 pl-4 text-amber-800">
                   {rhythmRisk.reasons.map((reason) => (
@@ -483,21 +488,21 @@ export default function RulesFilterPage() {
                   ))}
                 </ul>
                 <p className="text-[11px] text-amber-700">
-                  Pengaturan ini tetap bisa disimpan, namun disarankan menjaga jeda antar-aksi minimal 8 detik dan istirahat antar-gelombang minimal 2 menit.
+                  Tetap bisa disimpan, namun disarankan jeda minimal 8 detik dan istirahat minimal 2 menit.
                 </p>
               </div>
             </div>
           )}
         </section>
 
-        {/* Peluang Komentar */}
-        <section className="card-surface space-y-4 p-6">
+        {/* Peluang Komentar AI */}
+        <section className="card-surface space-y-3 p-4 sm:p-6">
           <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
+            <h2 className="text-sm font-semibold text-zinc-950">
               Peluang Komentar AI
             </h2>
-            <p className="text-xs text-neutral-500">
-              Menentukan seberapa sering postingan yang disukai juga mendapat komentar AI hingga target komentar gelombang terpenuhi (0% untuk mode Like saja).
+            <p className="text-xs text-zinc-500">
+              Seberapa sering postingan yang disukai juga dikomentari AI (0% untuk mode Like saja).
             </p>
           </div>
 
@@ -505,7 +510,7 @@ export default function RulesFilterPage() {
             <label htmlFor="comment-prob" className="label-base">
               Probabilitas Komentar ({commentProbability}%)
             </label>
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex items-center gap-3">
               <input
                 id="comment-prob"
                 type="range"
@@ -517,7 +522,7 @@ export default function RulesFilterPage() {
                 onChange={(e) =>
                   setCommentProbability(Number(e.target.value))
                 }
-                className="h-2 w-full cursor-pointer accent-neutral-900"
+                className="h-2 w-full cursor-pointer accent-zinc-950"
               />
               <input
                 type="number"
@@ -528,20 +533,20 @@ export default function RulesFilterPage() {
                 onChange={(e) =>
                   setCommentProbability(Number(e.target.value))
                 }
-                className="input-base !w-20 text-center"
+                className="input-base !w-20 text-center tabular-nums"
               />
             </div>
           </div>
         </section>
 
         {/* Blacklist Keywords */}
-        <section className="card-surface space-y-4 p-6">
+        <section className="card-surface space-y-3.5 p-4 sm:p-6">
           <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
-              Daftar Kata Kunci Blacklist
+            <h2 className="text-sm font-semibold text-zinc-950">
+              Kata Kunci Blacklist
             </h2>
-            <p className="text-xs text-neutral-500">
-              Postingan yang mengandung kata kunci di bawah ini (tidak peka huruf besar/kecil) akan otomatis dilewati (`SKIPPED`) selain postingan Bersponsor/Iklan.
+            <p className="text-xs text-zinc-500">
+              Postingan dengan kata kunci ini otomatis dilewati selain iklan/bersponsor.
             </p>
           </div>
 
@@ -557,7 +562,7 @@ export default function RulesFilterPage() {
                   handleAddKeyword();
                 }
               }}
-              placeholder="Tambah kata kunci (pisahkan dengan koma, misal: berita duka, lelang, politik)"
+              placeholder="Pisahkan dengan koma, misal: berita duka, lelang"
               className="input-base"
             />
             <button
@@ -566,30 +571,30 @@ export default function RulesFilterPage() {
               disabled={loading || !newKeyword.trim()}
               className="btn-secondary shrink-0"
             >
-              <Plus className="h-4 w-4 text-neutral-900" strokeWidth={1.75} />
+              <Plus className="h-4 w-4 text-zinc-700" strokeWidth={1.75} />
               <span>Tambah</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
             {keywords.length === 0 ? (
-              <span className="text-xs text-neutral-400">
+              <span className="text-xs text-zinc-400">
                 Belum ada kata kunci blacklist.
               </span>
             ) : (
               keywords.map((kw) => (
                 <span
                   key={kw}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-800"
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 py-1 pl-2.5 pr-1.5 text-xs font-medium text-zinc-800"
                 >
                   <span>{kw}</span>
                   <button
                     type="button"
                     onClick={() => handleRemoveKeyword(kw)}
-                    className="rounded p-0.5 text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900"
+                    className="rounded-full p-0.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-zinc-900"
                     aria-label={`Hapus ${kw}`}
                   >
-                    <X className="h-3 w-3" strokeWidth={1.75} />
+                    <X className="h-3 w-3" strokeWidth={2} />
                   </button>
                 </span>
               ))
@@ -598,16 +603,19 @@ export default function RulesFilterPage() {
         </section>
 
         {/* Telegram Alert */}
-        <section className="card-surface space-y-5 p-6">
+        <section className="card-surface space-y-4 p-4 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
-              <Bell className="mt-0.5 h-4 w-4 text-neutral-900" strokeWidth={1.75} />
+              <Bell
+                className="mt-0.5 h-4 w-4 shrink-0 text-zinc-900"
+                strokeWidth={1.75}
+              />
               <div>
-                <h2 className="text-sm font-semibold text-neutral-900">
-                  Notifikasi Alert Telegram (Opsional)
+                <h2 className="text-sm font-semibold text-zinc-950">
+                  Alert Telegram (Opsional)
                 </h2>
-                <p className="text-xs text-neutral-500">
-                  Mengirim peringatan instan jika akun terdeteksi Checkpoint atau sesi kedaluwarsa.
+                <p className="text-xs text-zinc-500">
+                  Kirim peringatan instan bila akun terdeteksi Checkpoint atau logout.
                 </p>
               </div>
             </div>
@@ -618,14 +626,18 @@ export default function RulesFilterPage() {
               disabled={loading || testingTg}
               className="btn-secondary self-start text-xs sm:self-auto"
             >
-              <Send className="h-3.5 w-3.5 text-neutral-900" strokeWidth={1.75} />
-              <span>{testingTg ? "Mengirim..." : "Uji Kirim Telegram"}</span>
+              {testingTg ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <Send className="h-3.5 w-3.5 text-zinc-700" strokeWidth={1.75} />
+              )}
+              <span>{testingTg ? "Mengirim..." : "Uji Telegram"}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label htmlFor="tg-token" className="label-base !mb-0">
                   Telegram Bot Token
                 </label>
@@ -633,9 +645,9 @@ export default function RulesFilterPage() {
                   <button
                     type="button"
                     onClick={() => setClearTelegramBotToken(true)}
-                    className="text-[11px] font-medium text-neutral-600 underline hover:text-neutral-900"
+                    className="text-[11px] font-medium text-zinc-500 underline hover:text-zinc-950"
                   >
-                    Kosongkan Token
+                    Kosongkan
                   </button>
                 )}
               </div>
@@ -652,11 +664,14 @@ export default function RulesFilterPage() {
                   clearTelegramBotToken
                     ? "Token akan dihapus saat disimpan"
                     : hasTelegramBotToken
-                      ? "Tersimpan (biarkan kosong jika tidak diganti)"
-                      : "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ"
+                      ? "Tersimpan (kosongkan jika tidak diganti)"
+                      : "123456789:ABCdefGHI..."
                 }
                 className="input-base font-mono text-xs"
               />
+              <p className="helper-text">
+                Token dari @BotFather, disimpan aman di server.
+              </p>
             </div>
 
             <div>
@@ -669,9 +684,12 @@ export default function RulesFilterPage() {
                 disabled={loading}
                 value={telegramChatId}
                 onChange={(e) => setTelegramChatId(e.target.value)}
-                placeholder="Contoh: 987654321 atau -100123456789"
+                placeholder="987654321 atau -100123456789"
                 className="input-base font-mono text-xs"
               />
+              <p className="helper-text">
+                ID chat pribadi atau grup tujuan notifikasi alert.
+              </p>
             </div>
           </div>
         </section>
@@ -680,10 +698,19 @@ export default function RulesFilterPage() {
           <button
             type="submit"
             disabled={loading || saving}
-            className="btn-primary"
+            className="btn-primary w-full sm:w-auto"
           >
-            <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
-            <span>{saving ? "Menyimpan..." : "Simpan Aturan & Filter"}</span>
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                <span>Menyimpan...</span>
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
+                <span>Simpan Aturan</span>
+              </>
+            )}
           </button>
         </div>
       </form>

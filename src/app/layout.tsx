@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FB Auto-Interaksi Personal",
+  title: "FESNUK Kit — Automation Console",
   description:
-    "Dashboard kontrol otomasi beranda Facebook Personal (Like & Komentar AI)",
+    "FESNUK Kit Automation Console untuk otomasi beranda Facebook personal (Like & Komentar AI)",
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id">
-      <body className="min-h-screen bg-[#FAFAFA] text-neutral-900">
+      <body className="min-h-screen bg-zinc-50 text-zinc-950">
         {children}
       </body>
     </html>

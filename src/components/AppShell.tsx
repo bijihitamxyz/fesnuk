@@ -4,28 +4,26 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import {
-  Bot,
-  LayoutDashboard,
+  Clock,
+  Home,
   LogOut,
-  Menu,
-  ScrollText,
   SlidersHorizontal,
-  UserCheck,
-  X,
+  Sparkles,
+  Terminal,
+  User,
 } from "lucide-react";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/account", label: "Akun & Sesi", icon: UserCheck },
-  { href: "/rules", label: "Aturan & Filter", icon: SlidersHorizontal },
-  { href: "/llm", label: "Pengaturan AI / LLM", icon: Bot },
-  { href: "/logs", label: "Log Aktivitas", icon: ScrollText },
+  { href: "/", label: "Beranda", icon: Home },
+  { href: "/account", label: "Akun", icon: User },
+  { href: "/rules", label: "Aturan", icon: SlidersHorizontal },
+  { href: "/llm", label: "AI", icon: Sparkles },
+  { href: "/logs", label: "Riwayat", icon: Clock },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function handleLogout() {
@@ -40,19 +38,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 lg:flex">
-      {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-neutral-200 lg:bg-white">
-        <div className="border-b border-neutral-200 px-6 py-5">
-          <div className="text-sm font-bold tracking-tight text-neutral-900">
-            FB Auto-Interaksi
+    <div className="min-h-screen bg-zinc-50 text-zinc-950 md:flex">
+      {/* Desktop Left Sidebar (md+) */}
+      <aside className="hidden md:sticky md:top-0 md:flex md:h-screen md:w-56 md:shrink-0 md:flex-col md:border-r md:border-zinc-200 md:bg-white">
+        <div className="flex items-center gap-2.5 border-b border-zinc-200 px-4 py-4">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-white">
+            <Terminal className="h-4 w-4" strokeWidth={1.75} />
           </div>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            Beranda Personal · AI Worker
-          </p>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold tracking-tight text-zinc-950">
+              FESNUK Kit
+            </div>
+            <div className="truncate text-[11px] text-zinc-500">
+              Automation Console
+            </div>
+          </div>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-4">
+        <nav className="flex-1 space-y-1 px-2.5 py-3">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
@@ -64,15 +67,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors ${
                   active
-                    ? "bg-neutral-900 text-white"
-                    : "text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
                 }`}
               >
                 <Icon
-                  className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-neutral-900"}`}
-                  strokeWidth={1.75}
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? "text-white" : "text-zinc-500"
+                  }`}
+                  strokeWidth={active ? 2 : 1.65}
                 />
                 <span>{item.label}</span>
               </Link>
@@ -80,90 +85,73 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-neutral-200 p-3">
+        <div className="border-t border-zinc-200 p-2.5">
           <button
             type="button"
             onClick={handleLogout}
             disabled={loggingOut}
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-50"
           >
-            <LogOut className="h-4 w-4 text-neutral-900" strokeWidth={1.75} />
+            <LogOut className="h-4 w-4 shrink-0 text-zinc-500" strokeWidth={1.65} />
             <span>{loggingOut ? "Keluar..." : "Keluar Sesi"}</span>
           </button>
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
-      <div className="flex flex-1 flex-col min-w-0">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-neutral-200 bg-white px-4 py-3.5 lg:hidden">
-          <div className="text-left">
-            <div className="text-sm font-bold tracking-tight text-neutral-900">
-              FB Auto-Interaksi
-            </div>
-            <div className="text-[11px] text-neutral-500">
-              Beranda Personal · AI Worker
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            className="rounded-md border border-neutral-200 p-2 text-neutral-900 hover:bg-neutral-100"
-            aria-label="Menu navigasi"
-          >
-            {mobileOpen ? (
-              <X className="h-4 w-4" strokeWidth={1.75} />
-            ) : (
-              <Menu className="h-4 w-4" strokeWidth={1.75} />
-            )}
-          </button>
-        </header>
-
-        {mobileOpen && (
-          <div className="border-b border-neutral-200 bg-white px-4 py-3 lg:hidden">
-            <nav className="space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active =
-                  item.href === "/"
-                    ? pathname === "/"
-                    : pathname.startsWith(item.href);
-
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium ${
-                      active
-                        ? "bg-neutral-900 text-white"
-                        : "text-neutral-700 hover:bg-neutral-100"
-                    }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 ${active ? "text-white" : "text-neutral-900"}`}
-                      strokeWidth={1.75}
-                    />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-              <button
-                type="button"
-                onClick={handleLogout}
-                disabled={loggingOut}
-                className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-100"
-              >
-                <LogOut className="h-4 w-4 text-neutral-900" strokeWidth={1.75} />
-                <span>{loggingOut ? "Keluar..." : "Keluar Sesi"}</span>
-              </button>
-            </nav>
-          </div>
-        )}
-
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-7 sm:px-6 lg:px-8">
+      {/* Main Content Container */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <main className="mx-auto w-full max-w-4xl flex-1 px-4 pt-4 pb-24 sm:px-6 md:px-8 md:py-8 md:pb-8">
           {children}
         </main>
       </div>
+
+      {/* Mobile Fixed Bottom Navigation Bar (< md) */}
+      <nav
+        aria-label="Navigasi utama"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/85 md:hidden"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center px-1.5">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(item.href);
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={`flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 transition-colors ${
+                  active
+                    ? "text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-700"
+                }`}
+              >
+                <span
+                  className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
+                    active ? "bg-zinc-950 text-white" : "bg-transparent"
+                  }`}
+                >
+                  <Icon
+                    className="h-[18px] w-[18px]"
+                    strokeWidth={active ? 2 : 1.5}
+                  />
+                </span>
+                <span
+                  className={`text-[10px] leading-none tracking-tight ${
+                    active ? "font-semibold text-zinc-950" : "font-medium"
+                  }`}
+                >
+                  {item.label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

@@ -1,10 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   CheckCircle2,
   FileJson,
   Globe,
+  Loader2,
+  LogOut,
   MonitorPlay,
   Save,
   ShieldCheck,
@@ -29,6 +33,7 @@ interface SafeAccountDto {
 type SessionTab = "live" | "manual";
 
 export default function AccountSessionPage() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<SessionTab>("live");
   const [account, setAccount] = useState<SafeAccountDto | null>(null);
   const [name, setName] = useState("Akun Facebook Personal");
@@ -37,6 +42,7 @@ export default function AccountSessionPage() {
   const [fbLanguage, setFbLanguage] = useState<AccountLanguage>("id");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "err";
     text: string;
@@ -59,6 +65,17 @@ export default function AccountSessionPage() {
   useEffect(() => {
     void loadAccount();
   }, [loadAccount]);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      router.replace("/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
   async function handleSaveManual(e: FormEvent) {
     e.preventDefault();
@@ -156,46 +173,62 @@ export default function AccountSessionPage() {
     await loadAccount();
     setFeedback({
       type: "ok",
-      text: "Akun Facebook berhasil dihubungkan via Login Langsung dan cookies telah disimpan terenkripsi.",
+      text: "Akun Facebook berhasil dihubungkan via Login Langsung dan cookies disimpan terenkripsi.",
     });
   }, [loadAccount]);
 
   return (
-    <div className="space-y-6">
-      <div className="text-left">
-        <h1 className="text-xl font-semibold tracking-tight text-neutral-900">
-          Akun &amp; Sesi Facebook
-        </h1>
-        <p className="mt-0.5 text-sm text-neutral-500">
-          Hubungkan akun Facebook langsung dari browser HP/desktop atau impor JSON Cookie-Editor.
-        </p>
-      </div>
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header */}
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight text-zinc-950 sm:text-xl">
+            Akun &amp; Sesi
+          </h1>
+          <p className="mt-0.5 text-xs text-zinc-500 sm:text-sm">
+            Hubungkan sesi Facebook, atur proxy opsional, dan bahasa antarmuka.
+          </p>
+        </div>
 
+        <button
+          type="button"
+          onClick={() => void handleLogout()}
+          disabled={loggingOut}
+          className="btn-secondary !px-3 !py-2 text-xs md:hidden"
+        >
+          <LogOut className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.75} />
+          <span>{loggingOut ? "Keluar..." : "Keluar"}</span>
+        </button>
+      </header>
+
+      {/* Session Status Summary Card */}
       {account && (
-        <div className="card-surface flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
+        <section className="card-surface flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
               <ShieldCheck
-                className="h-4 w-4 text-neutral-900"
+                className={`h-4 w-4 shrink-0 ${
+                  account.hasCookies ? "text-emerald-600" : "text-amber-600"
+                }`}
                 strokeWidth={1.75}
               />
-              <span className="text-sm font-semibold text-neutral-900">
-                Status Sesi Terenkripsi:{" "}
+              <span className="text-sm font-semibold text-zinc-950">
                 {account.hasCookies
-                  ? "Aktif / Tersimpan (AES-256-GCM)"
-                  : "Belum Ada Cookies"}
+                  ? "Cookies Tersimpan (AES-256-GCM)"
+                  : "Cookies Belum Tersimpan"}
               </span>
             </div>
-            <p className="text-xs text-neutral-500">
-              Raw cookies tidak pernah dikirim ulang ke browser demi keamanan sesi.
+            <p className="text-xs text-zinc-500">
+              Raw cookies terenkripsi di database dan tidak dikirim ulang ke browser.
             </p>
             {account.lastError && (
-              <p className="pt-1 text-xs font-medium text-neutral-900">
+              <p className="pt-0.5 text-xs font-medium text-rose-700">
                 Catatan terakhir: {account.lastError}
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex shrink-0 items-center gap-2">
             <WorkerStatusBadge status={account.status} />
             {account.hasCookies && (
               <button
@@ -204,28 +237,31 @@ export default function AccountSessionPage() {
                 disabled={saving}
                 className="btn-secondary !px-3 !py-1.5 text-xs"
               >
-                <Trash2
-                  className="h-3.5 w-3.5 text-neutral-900"
-                  strokeWidth={1.75}
-                />
+                <Trash2 className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.75} />
                 <span>Hapus Sesi</span>
               </button>
             )}
           </div>
-        </div>
+        </section>
       )}
 
+      {/* Feedback Banner */}
       {feedback && (
         <div
-          className={`flex items-center gap-2.5 rounded-lg border p-4 text-sm ${
+          className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
             feedback.type === "ok"
-              ? "border-neutral-300 bg-white text-neutral-900"
-              : "border-neutral-900 bg-neutral-50 font-medium text-neutral-900"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
           }`}
         >
-          {feedback.type === "ok" && (
+          {feedback.type === "ok" ? (
             <CheckCircle2
-              className="h-4 w-4 shrink-0 text-neutral-900"
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+              strokeWidth={1.75}
+            />
+          ) : (
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
               strokeWidth={1.75}
             />
           )}
@@ -233,23 +269,23 @@ export default function AccountSessionPage() {
         </div>
       )}
 
-      {/* Pemilih 2 Tab Konfigurasi Sesi */}
-      <div className="grid grid-cols-1 gap-2 rounded-lg border border-neutral-200 bg-white p-1.5 sm:grid-cols-2">
+      {/* 2-Tab Segmented Switcher */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-200 bg-white p-1.5">
         <button
           type="button"
           onClick={() => {
             setActiveTab("live");
             setFeedback(null);
           }}
-          className={`flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+          className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === "live"
-              ? "bg-neutral-900 text-white"
-              : "text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
+              ? "bg-zinc-950 text-white"
+              : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
           }`}
         >
           <MonitorPlay
             className={`h-4 w-4 shrink-0 ${
-              activeTab === "live" ? "text-white" : "text-neutral-900"
+              activeTab === "live" ? "text-white" : "text-zinc-500"
             }`}
             strokeWidth={1.75}
           />
@@ -262,19 +298,19 @@ export default function AccountSessionPage() {
             setActiveTab("manual");
             setFeedback(null);
           }}
-          className={`flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+          className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === "manual"
-              ? "bg-neutral-900 text-white"
-              : "text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
+              ? "bg-zinc-950 text-white"
+              : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
           }`}
         >
           <FileJson
             className={`h-4 w-4 shrink-0 ${
-              activeTab === "manual" ? "text-white" : "text-neutral-900"
+              activeTab === "manual" ? "text-white" : "text-zinc-500"
             }`}
             strokeWidth={1.75}
           />
-          <span>Import Cookie Manual</span>
+          <span>Import Cookie</span>
         </button>
       </div>
 
@@ -288,8 +324,8 @@ export default function AccountSessionPage() {
           onConnected={handleLiveConnected}
         />
       ) : (
-        <form onSubmit={handleSaveManual} className="card-surface space-y-5 p-6">
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        <form onSubmit={handleSaveManual} className="card-surface space-y-5 p-4 sm:p-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="acc-name" className="label-base">
                 Label Profil Akun
@@ -304,6 +340,9 @@ export default function AccountSessionPage() {
                 placeholder="Akun Facebook Personal"
                 className="input-base"
               />
+              <p className="helper-text">
+                Nama penanda akun yang ditampilkan di Beranda.
+              </p>
             </div>
 
             <div>
@@ -312,7 +351,7 @@ export default function AccountSessionPage() {
               </label>
               <div className="relative">
                 <Globe
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-600"
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
                   strokeWidth={1.75}
                 />
                 <select
@@ -322,57 +361,56 @@ export default function AccountSessionPage() {
                   onChange={(e) =>
                     setFbLanguage(e.target.value as AccountLanguage)
                   }
-                  className="input-base pl-9"
+                  className="input-base pl-10"
                 >
                   <option value="id">
-                    Bahasa Indonesia (ID — Tombol &quot;Suka&quot; / &quot;Komentari&quot;)
+                    Bahasa Indonesia (ID — Suka / Komentari)
                   </option>
                   <option value="en">
-                    English (EN — Tombol &quot;Like&quot; / &quot;Comment&quot;)
+                    English (EN — Like / Comment)
                   </option>
                 </select>
               </div>
+              <p className="helper-text">
+                Samakan dengan bahasa akun agar deteksi tombol akurat.
+              </p>
             </div>
           </div>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <label htmlFor="cookies-json" className="label-base !mb-0">
-                JSON Cookies (Ekspor Cookie-Editor)
+                JSON Cookies (Cookie-Editor)
               </label>
               {account?.hasCookies && (
-                <span className="font-mono text-xs text-neutral-500">
+                <span className="truncate font-mono text-[11px] text-zinc-500">
                   Tersimpan: {account.cookiesMasked}
                 </span>
               )}
             </div>
             <textarea
               id="cookies-json"
-              rows={8}
+              rows={7}
               disabled={loading}
               value={cookiesJson}
               onChange={(e) => setCookiesJson(e.target.value)}
               placeholder={
                 account?.hasCookies
-                  ? "Biarkan kosong jika tidak ingin mengganti cookies yang sudah tersimpan, atau tempel JSON Cookie-Editor baru untuk memperbarui sesi..."
-                  : '[\n  {\n    "domain": ".facebook.com",\n    "name": "c_user",\n    "value": "..."\n  },\n  {\n    "domain": ".facebook.com",\n    "name": "xs",\n    "value": "..."\n  }\n]'
+                  ? "Kosongkan bila tidak mengganti cookies tersimpan, atau tempel JSON baru..."
+                  : '[\n  { "domain": ".facebook.com", "name": "c_user", "value": "..." },\n  { "domain": ".facebook.com", "name": "xs", "value": "..." }\n]'
               }
               className="input-base font-mono text-xs leading-relaxed"
             />
-            <p className="mt-1.5 text-xs text-neutral-500">
-              Buka <span className="font-medium text-neutral-800">facebook.com</span> di browser yang sudah login, klik ekstensi{" "}
-              <span className="font-medium text-neutral-800">
-                Cookie-Editor → Export → JSON
-              </span>
-              , lalu tempel di atas. Wajib memuat cookie{" "}
-              <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono">
+            <p className="helper-text">
+              Ekspor JSON dari ekstensi Cookie-Editor di facebook.com (wajib memuat{" "}
+              <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[11px] text-zinc-700">
                 c_user
               </code>{" "}
               dan{" "}
-              <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono">
+              <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[11px] text-zinc-700">
                 xs
               </code>
-              .
+              ).
             </p>
           </div>
 
@@ -389,19 +427,28 @@ export default function AccountSessionPage() {
               placeholder="http://user:pass@host:port"
               className="input-base font-mono text-xs"
             />
-            <p className="mt-1.5 text-xs text-neutral-500">
-              Kosongkan untuk menggunakan koneksi langsung dari IP VPS. Mendukung protokol HTTP/HTTPS dan SOCKS5.
+            <p className="helper-text">
+              Kosongkan untuk koneksi langsung dari IP VPS (mendukung HTTP/HTTPS &amp; SOCKS5).
             </p>
           </div>
 
-          <div className="flex items-center justify-end border-t border-neutral-200 pt-4">
+          <div className="flex justify-end border-t border-zinc-100 pt-4">
             <button
               type="submit"
               disabled={loading || saving}
-              className="btn-primary"
+              className="btn-primary w-full sm:w-auto"
             >
-              <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
-              <span>{saving ? "Menyimpan..." : "Simpan Terenkripsi"}</span>
+              {saving ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                  <span>Menyimpan...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
+                  <span>Simpan Terenkripsi</span>
+                </>
+              )}
             </button>
           </div>
         </form>
