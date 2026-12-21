@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ACCOUNT_LANGUAGES,
+  AUTO_POST_IMAGE_PROVIDERS,
   FALLBACK_ACTIONS,
   LLM_PROVIDERS,
   LOG_LEVELS,
@@ -332,3 +333,99 @@ export const loginSessionActionSchema = z.preprocess((raw) => {
 }, rawLoginActionUnion);
 
 export type LoginSessionActionInput = z.infer<typeof rawLoginActionUnion>;
+
+export const autoPostSettingsUpdateSchema = z
+  .object({
+    autoPostEnabled: z.boolean(),
+    autoPostLocation: z
+      .string()
+      .trim()
+      .min(2, "Lokasi target minimal 2 karakter.")
+      .max(160, "Lokasi target maksimal 160 karakter."),
+    autoPostGroupUrls: z
+      .string()
+      .optional()
+      .nullable()
+      .transform((val) => {
+        if (!val) return null;
+        const lines = val
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        return lines.length > 0 ? lines.join("\n") : null;
+      }),
+    autoPostCooldownMinHours: z.coerce
+      .number()
+      .int("Jeda minimum harus bilangan bulat (jam).")
+      .min(1, "Jeda minimum minimal 1 jam.")
+      .max(48, "Jeda minimum maksimal 48 jam."),
+    autoPostCooldownMaxHours: z.coerce
+      .number()
+      .int("Jeda maksimum harus bilangan bulat (jam).")
+      .min(1, "Jeda maksimum minimal 1 jam.")
+      .max(72, "Jeda maksimum maksimal 72 jam."),
+    autoPostImageProvider: z.enum(AUTO_POST_IMAGE_PROVIDERS),
+    autoPostImageApiKey: z.string().optional().nullable(),
+    clearImageApiKey: z.boolean().optional().default(false),
+    autoPostImageBaseUrl: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .transform((val) => (val ? val : null))
+      .refine(
+        (val) => {
+          if (!val) return true;
+          try {
+            const u = new URL(val);
+            return u.protocol === "http:" || u.protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        { message: "URL endpoint gambar kustom harus diawali http:// atau https://." }
+      ),
+  })
+  .superRefine((data, ctx) => {
+    if (data.autoPostCooldownMaxHours < data.autoPostCooldownMinHours) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Jeda maksimum harus lebih besar atau sama dengan jeda minimum.",
+        path: ["autoPostCooldownMaxHours"],
+      });
+    }
+
+    if (data.autoPostGroupUrls) {
+      const lines = data.autoPostGroupUrls.split("\n");
+      if (lines.length > 15) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Maksimal 15 URL grup lokal.",
+          path: ["autoPostGroupUrls"],
+        });
+      }
+      for (const line of lines) {
+        try {
+          const parsed = new URL(line);
+          if (
+            (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+            !parsed.hostname.toLowerCase().includes("facebook.com")
+          ) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `URL grup tidak valid (harus tautan facebook.com): ${line}`,
+              path: ["autoPostGroupUrls"],
+            });
+            break;
+          }
+        } catch {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Format URL grup tidak valid: ${line}`,
+            path: ["autoPostGroupUrls"],
+          });
+          break;
+        }
+      }
+    }
+  });

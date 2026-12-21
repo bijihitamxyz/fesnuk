@@ -163,7 +163,7 @@ export function parsePlaywrightProxy(proxyUrl?: string | null):
 
 export async function captureWorkerScreenshot(
   page: Page,
-  prefix: "checkpoint" | "error" | "debug-empty-feed"
+  prefix: "checkpoint" | "error" | "debug-empty-feed" | "autopost-error"
 ): Promise<string | null> {
   try {
     const dir = path.resolve(process.cwd(), "public", "screenshots");
@@ -2075,4 +2075,542 @@ export async function performHumanCommentOnArticle(
   }
 
   return true;
+}
+
+export interface ScrapedFacebookCandidate {
+  source: string;
+  text: string;
+  engagementHint: string | null;
+}
+
+export interface ScrapeFacebookPageResult {
+  candidates: ScrapedFacebookCandidate[];
+  checkpointDetected: boolean;
+  checkpointReason?: string;
+}
+
+function buildScrapeTextCandidatesScript(maxItems: number): string {
+  return (
+    "(function(maxItems) {" +
+    String.raw`
+      var results = [];
+      var seen = {};
+      var main = document.querySelector('[role="main"]') || document.body;
+      if (!main) return results;
+
+      var blocks = Array.prototype.slice.call(
+        main.querySelectorAll('div[role="article"], div[role="feed"] > div')
+      );
+
+      var sponsorRe = /\b(bersponsor|sponsored|iklan|paid partnership)\b/i;
+      var engagementRe = /(\d+[.,]?\d*\s*(?:rb|k|m|jt)?\s*(?:komentar|comments?|dibagikan|shares?|suka|likes?|reaksi|reactions?))/gi;
+
+      for (var i = 0; i < blocks.length && results.length < maxItems; i++) {
+        var el = blocks[i];
+        if (!el || !el.innerText) continue;
+
+        // Skip nested comment articles
+        var label = (el.getAttribute("aria-label") || "").toLowerCase();
+        if (label.indexOf("komentar") !== -1 || label.indexOf("comment") !== -1 || label.indexOf("balasan") !== -1 || label.indexOf("reply") !== -1) {
+          continue;
+        }
+
+        var raw = (el.innerText || "").replace(/\u00a0/g, " ").trim();
+        if (!raw || raw.length < 30) continue;
+        if (sponsorRe.test(raw.slice(0, 180))) continue;
+
+        var lines = raw
+          .split(/\r?\n/)
+          .map(function(s) { return s.replace(/\s+/g, " ").trim(); })
+          .filter(function(s) {
+            if (s.length < 4) return false;
+            var low = s.toLowerCase();
+            if (low === "suka" || low === "like" || low === "komentari" || low === "comment" || low === "bagikan" || low === "share" || low === "lihat selengkapnya" || low === "see more" || low === "kirim" || low === "send" || low === "semua tanggapan:" || low === "all reactions:") {
+              return false;
+            }
+            return true;
+          });
+
+        if (lines.length === 0) continue;
+
+        var bodyLines = [];
+        for (var j = 0; j < lines.length; j++) {
+          var ln = lines[j];
+          if (/^\d+\s*(menit|jam|hari|mnt|j|h|m|d|hr|hrs|min|mins|w|mg)$/i.test(ln)) continue;
+          bodyLines.push(ln);
+          if (bodyLines.join(" ").length >= 420) break;
+        }
+
+        var cleanedText = bodyLines.join(" ").replace(/\s+/g, " ").trim().slice(0, 460);
+        if (cleanedText.length < 28) continue;
+
+        var dedupeKey = cleanedText.toLowerCase().slice(0, 90);
+        if (seen[dedupeKey]) continue;
+        seen[dedupeKey] = true;
+
+        var matches = raw.match(engagementRe);
+        var engagementHint = null;
+        if (matches && matches.length > 0) {
+          var uniq = [];
+          for (var m = 0; m < matches.length && uniq.length < 3; m++) {
+            var token = matches[m].replace(/\s+/g, " ").trim();
+            if (uniq.indexOf(token) === -1) uniq.push(token);
+          }
+          engagementHint = uniq.join(", ");
+        }
+
+        results.push({
+          text: cleanedText,
+          engagementHint: engagementHint
+        });
+      }
+
+      return results;
+    ` +
+    "})(" +
+    JSON.stringify(maxItems) +
+    ")"
+  );
+}
+
+/**
+ * Navigates to a Facebook Search Posts page or local Facebook Group URL
+ * using an authenticated Playwright page, scrolls gently, and extracts
+ * recent post texts plus optional engagement signals.
+ */
+export async function scrapeFacebookSearchOrGroupPosts(
+  page: Page,
+  targetUrl: string,
+  sourceLabel: string,
+  maxItems = 10
+): Promise<ScrapeFacebookPageResult> {
+  await page.goto(targetUrl, {
+    waitUntil: "domcontentloaded",
+    timeout: 45_000,
+  });
+
+  try {
+    await page
+      .locator('[role="main"]')
+      .first()
+      .waitFor({ state: "attached", timeout: 10_000 });
+  } catch {
+    // Continue to checkpoint check even if [role="main"] did not attach
+  }
+
+  await sleep(randomInt(2500, 4200));
+
+  const cpCheck = await detectCheckpointOrRestriction(page);
+  if (cpCheck.detected) {
+    return {
+      candidates: [],
+      checkpointDetected: true,
+      checkpointReason:
+        cpCheck.reason || "Checkpoint/login terdeteksi saat scraping konten lokal.",
+    };
+  }
+
+  // Gentle scroll to load 10–15 fresh posts
+  for (let i = 0; i < 3; i++) {
+    await scrollFeedNaturally(page);
+  }
+
+  const rawItems = (await page.evaluate(
+    buildScrapeTextCandidatesScript(maxItems)
+  )) as Array<{ text: string; engagementHint: string | null }>;
+
+  const candidates: ScrapedFacebookCandidate[] = Array.isArray(rawItems)
+    ? rawItems
+        .filter((item) => item && typeof item.text === "string" && item.text.trim().length > 0)
+        .map((item) => ({
+          source: sourceLabel,
+          text: item.text.trim(),
+          engagementHint: item.engagementHint ?? null,
+        }))
+    : [];
+
+  return {
+    candidates,
+    checkpointDetected: false,
+  };
+}
+
+export interface PublishPhotoPostResult {
+  ok: boolean;
+  checkpointDetected?: boolean;
+  reason?: string;
+}
+
+function buildFindComposerTriggerScript(): string {
+  return (
+    "(function() {" +
+    String.raw`
+      var main = document.querySelector('[role="main"]') || document.body;
+      if (!main) return false;
+      var phrases = [
+        "apa yang anda pikirkan",
+        "apa yang sedang anda pikirkan",
+        "what's on your mind",
+        "what’s on your mind",
+        "buat postingan",
+        "create a post"
+      ];
+      var nodes = main.querySelectorAll('[role="button"], button, span');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var txt = ((el.textContent || "") + " " + (el.getAttribute("aria-label") || ""))
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+        if (!txt || txt.length > 140) continue;
+        for (var j = 0; j < phrases.length; j++) {
+          if (txt.indexOf(phrases[j]) !== -1) {
+            var clickable = el.closest('[role="button"], button') || el;
+            var rect = clickable.getBoundingClientRect();
+            if (rect.width >= 40 && rect.height >= 20) {
+              clickable.setAttribute("data-fesnuk-composer-trigger", "1");
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    ` +
+    "})()"
+  );
+}
+
+function buildFindPhotoTabButtonScript(): string {
+  return (
+    "(function() {" +
+    String.raw`
+      var dialogs = document.querySelectorAll('div[role="dialog"]');
+      if (!dialogs.length) return false;
+      var dialog = dialogs[dialogs.length - 1];
+      var phrases = ["foto/video", "photo/video", "foto", "photo"];
+      var buttons = dialog.querySelectorAll('[role="button"], button');
+      for (var i = 0; i < buttons.length; i++) {
+        var btn = buttons[i];
+        var label = ((btn.getAttribute("aria-label") || "") + " " + (btn.textContent || ""))
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+        if (!label) continue;
+        for (var j = 0; j < phrases.length; j++) {
+          if (label === phrases[j] || label.indexOf(phrases[j]) !== -1) {
+            btn.setAttribute("data-fesnuk-photo-btn", "1");
+            return true;
+          }
+        }
+      }
+      return false;
+    ` +
+    "})()"
+  );
+}
+
+function buildCheckPreviewReadyScript(): string {
+  return (
+    "(function() {" +
+    String.raw`
+      var dialogs = document.querySelectorAll('div[role="dialog"]');
+      if (!dialogs.length) return false;
+      var dialog = dialogs[dialogs.length - 1];
+      var imgs = dialog.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        var src = img.getAttribute("src") || "";
+        var rect = img.getBoundingClientRect();
+        if (
+          rect.width >= 80 &&
+          rect.height >= 80 &&
+          (src.indexOf("blob:") === 0 || src.indexOf("data:image") === 0 || src.indexOf("scontent") !== -1)
+        ) {
+          return true;
+        }
+      }
+      var controls = dialog.querySelectorAll('[aria-label]');
+      for (var k = 0; k < controls.length; k++) {
+        var lbl = (controls[k].getAttribute("aria-label") || "").toLowerCase();
+        if (
+          lbl.indexOf("hapus foto") !== -1 ||
+          lbl.indexOf("remove photo") !== -1 ||
+          lbl.indexOf("edit semua") !== -1 ||
+          lbl.indexOf("edit all") !== -1 ||
+          lbl.indexOf("tambahkan foto") !== -1 ||
+          lbl.indexOf("add photos") !== -1
+        ) {
+          return true;
+        }
+      }
+      return false;
+    ` +
+    "})()"
+  );
+}
+
+function buildFindSubmitPostButtonScript(): string {
+  return (
+    "(function() {" +
+    String.raw`
+      var dialogs = document.querySelectorAll('div[role="dialog"]');
+      if (!dialogs.length) return { found: false, disabled: false };
+      var dialog = dialogs[dialogs.length - 1];
+      var buttons = dialog.querySelectorAll('[role="button"], button');
+      for (var i = buttons.length - 1; i >= 0; i--) {
+        var btn = buttons[i];
+        var aria = (btn.getAttribute("aria-label") || "").trim().toLowerCase();
+        var text = (btn.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        var isMatch =
+          aria === "posting" ||
+          aria === "post" ||
+          aria === "kirim" ||
+          text === "posting" ||
+          text === "post";
+        if (!isMatch) continue;
+        var rect = btn.getBoundingClientRect();
+        if (rect.width < 30 || rect.height < 20) continue;
+        var disabled =
+          btn.getAttribute("aria-disabled") === "true" ||
+          Boolean(btn.disabled);
+        if (!disabled) {
+          btn.setAttribute("data-fesnuk-submit-post", "1");
+        }
+        return { found: true, disabled: disabled };
+      }
+      return { found: false, disabled: false };
+    ` +
+    "})()"
+  );
+}
+
+/**
+ * Publishes a single photo + caption post directly on Facebook Home.
+ * Supports both Indonesian ("Apa yang Anda pikirkan" / "Posting")
+ * and English ("What's on your mind" / "Post") Facebook UIs.
+ */
+export async function publishFacebookPhotoPost(
+  page: Page,
+  params: {
+    imagePath: string;
+    caption: string;
+    language: AccountLanguage;
+  }
+): Promise<PublishPhotoPostResult> {
+  await page.goto("https://www.facebook.com/", {
+    waitUntil: "domcontentloaded",
+    timeout: 45_000,
+  });
+
+  try {
+    await page
+      .locator('[role="main"]')
+      .first()
+      .waitFor({ state: "attached", timeout: 12_000 });
+  } catch {
+    // Continue to checkpoint detector
+  }
+
+  await sleep(randomInt(2500, 4000));
+
+  const cpInitial = await detectCheckpointOrRestriction(page);
+  if (cpInitial.detected) {
+    return {
+      ok: false,
+      checkpointDetected: true,
+      reason:
+        cpInitial.reason ||
+        "Checkpoint/login terdeteksi saat membuka beranda sebelum posting.",
+    };
+  }
+
+  // 1. Click status composer box
+  const triggerFound = (await page.evaluate(
+    buildFindComposerTriggerScript()
+  )) as boolean;
+  if (!triggerFound) {
+    return {
+      ok: false,
+      reason:
+        'Kotak pembuat status ("Apa yang Anda pikirkan" / "What\'s on your mind") tidak ditemukan di beranda.',
+    };
+  }
+
+  const triggerEl = page.locator('[data-fesnuk-composer-trigger="1"]').first();
+  await triggerEl.scrollIntoViewIfNeeded().catch(() => undefined);
+  await sleep(randomInt(300, 650));
+  await triggerEl.click({ delay: randomInt(60, 140) });
+
+  try {
+    await page
+      .locator('div[role="dialog"]')
+      .last()
+      .waitFor({ state: "visible", timeout: 12_000 });
+  } catch {
+    return {
+      ok: false,
+      reason: "Modal pembuat postingan Facebook tidak terbuka setelah diklik.",
+    };
+  }
+
+  await sleep(randomInt(1000, 1800));
+
+  // 2. Upload 1 image file via input[type="file"]
+  const dialogLocator = page.locator('div[role="dialog"]').last();
+  let fileInput = dialogLocator.locator('input[type="file"][accept*="image"]').first();
+  if ((await fileInput.count()) === 0) {
+    fileInput = dialogLocator.locator('input[type="file"]').first();
+  }
+
+  if ((await fileInput.count()) === 0) {
+    const clickedPhotoTab = (await page.evaluate(
+      buildFindPhotoTabButtonScript()
+    )) as boolean;
+    if (clickedPhotoTab) {
+      await page
+        .locator('[data-fesnuk-photo-btn="1"]')
+        .first()
+        .click({ delay: randomInt(50, 120) })
+        .catch(() => undefined);
+      await sleep(randomInt(1000, 1800));
+    }
+
+    fileInput = dialogLocator.locator('input[type="file"][accept*="image"]').first();
+    if ((await fileInput.count()) === 0) {
+      fileInput = dialogLocator.locator('input[type="file"]').first();
+    }
+    if ((await fileInput.count()) === 0) {
+      fileInput = page.locator('input[type="file"][accept*="image"]').last();
+    }
+  }
+
+  if ((await fileInput.count()) === 0) {
+    return {
+      ok: false,
+      reason: 'Elemen unggah foto (input[type="file"]) tidak ditemukan di modal posting.',
+    };
+  }
+
+  await fileInput.setInputFiles(params.imagePath);
+
+  // Wait for image preview to appear inside the composer dialog
+  const previewDeadline = Date.now() + 25_000;
+  let previewReady = false;
+  while (Date.now() < previewDeadline) {
+    previewReady = Boolean(
+      await page.evaluate(buildCheckPreviewReadyScript()).catch(() => false)
+    );
+    if (previewReady) break;
+    await sleep(600);
+  }
+
+  if (!previewReady) {
+    return {
+      ok: false,
+      reason: "Pratinjau foto tidak kunjung muncul di modal pembuat postingan (timeout 25 detik).",
+    };
+  }
+
+  await sleep(randomInt(1400, 2400));
+
+  // 3. Type caption naturally into div[role="textbox"][contenteditable="true"]
+  let textbox = dialogLocator
+    .locator('div[role="textbox"][contenteditable="true"]')
+    .first();
+  if ((await textbox.count()) === 0) {
+    textbox = dialogLocator.locator('div[contenteditable="true"]').first();
+  }
+
+  if ((await textbox.count()) === 0) {
+    return {
+      ok: false,
+      reason: 'Kolom caption (div[role="textbox"][contenteditable="true"]) tidak ditemukan di modal posting.',
+    };
+  }
+
+  await textbox.click({ delay: randomInt(50, 120) });
+  await sleep(randomInt(450, 850));
+
+  const lines = params.caption.split(/\r?\n/);
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx];
+    for (const char of line) {
+      await page.keyboard.type(char);
+      await sleep(randomInt(45, 125));
+    }
+    if (lineIdx < lines.length - 1) {
+      await page.keyboard.press("Shift+Enter");
+      await sleep(randomInt(150, 350));
+    }
+  }
+
+  await sleep(randomInt(1200, 2200));
+
+  const cpPreSubmit = await detectCheckpointOrRestriction(page);
+  if (cpPreSubmit.detected) {
+    return {
+      ok: false,
+      checkpointDetected: true,
+      reason:
+        cpPreSubmit.reason ||
+        "Checkpoint terdeteksi sebelum menekan tombol Posting.",
+    };
+  }
+
+  // 4. Click Posting / Post button
+  const submitWaitDeadline = Date.now() + 10_000;
+  let submitReady = false;
+  while (Date.now() < submitWaitDeadline) {
+    const btnState = (await page.evaluate(
+      buildFindSubmitPostButtonScript()
+    )) as { found: boolean; disabled: boolean };
+    if (btnState.found && !btnState.disabled) {
+      submitReady = true;
+      break;
+    }
+    await sleep(500);
+  }
+
+  if (!submitReady) {
+    return {
+      ok: false,
+      reason: 'Tombol "Posting" / "Post" tidak ditemukan atau masih nonaktif.',
+    };
+  }
+
+  await page
+    .locator('[data-fesnuk-submit-post="1"]')
+    .first()
+    .click({ delay: randomInt(60, 140) });
+
+  // 5. Wait for modal dialog to close
+  const closeDeadline = Date.now() + 35_000;
+  while (Date.now() < closeDeadline) {
+    await sleep(700);
+    const dialogVisible = await page
+      .locator('div[role="dialog"]')
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (!dialogVisible) {
+      await sleep(randomInt(1200, 2200));
+      return { ok: true };
+    }
+
+    const cpDuringPost = await detectCheckpointOrRestriction(page);
+    if (cpDuringPost.detected) {
+      return {
+        ok: false,
+        checkpointDetected: true,
+        reason:
+          cpDuringPost.reason ||
+          "Checkpoint/pembatasan terdeteksi saat proses mengunggah postingan.",
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    reason: "Modal pembuat postingan tidak menutup setelah menekan tombol Posting (timeout 35 detik).",
+  };
 }

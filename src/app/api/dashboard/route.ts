@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import { getAppSettings, getDb, getPrimaryAccount } from "@/db";
-import { activityLogs, llmConfigs } from "@/db/schema";
+import { activityLogs, autoPostHistory, llmConfigs } from "@/db/schema";
 import { isRequestAuthenticated } from "@/lib/auth";
 import { getEncryptedFieldStatus } from "@/lib/crypto";
 import { LLM_PROVIDER_PRESETS } from "@/lib/llm";
@@ -35,6 +35,28 @@ export async function GET(req: NextRequest) {
       .limit(1)
       .get();
 
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const startOfTodayIso = startOfToday.toISOString();
+
+    const lastAutoPost = db
+      .select()
+      .from(autoPostHistory)
+      .orderBy(desc(autoPostHistory.id))
+      .limit(1)
+      .get();
+
+    const postedTodayRows = db
+      .select({ id: autoPostHistory.id })
+      .from(autoPostHistory)
+      .where(
+        and(
+          eq(autoPostHistory.status, "POSTED"),
+          gte(autoPostHistory.createdAt, startOfTodayIso)
+        )
+      )
+      .all();
+
     const cookieStatus = getEncryptedFieldStatus(account.cookiesEncrypted);
     const llmKeyStatus = getEncryptedFieldStatus(activeLlm?.apiKeyEncrypted);
 
@@ -61,6 +83,23 @@ export async function GET(req: NextRequest) {
         cooldownMinMinutes: appSettings.cooldownMinMinutes,
         cooldownMaxMinutes: appSettings.cooldownMaxMinutes,
         nextRunAt: appSettings.nextRunAt ?? null,
+      },
+      autoPost: {
+        enabled: appSettings.autoPostEnabled,
+        location: appSettings.autoPostLocation,
+        cooldownMinHours: appSettings.autoPostCooldownMinHours,
+        cooldownMaxHours: appSettings.autoPostCooldownMaxHours,
+        nextRunAt: appSettings.autoPostNextRunAt ?? null,
+        triggerNow: appSettings.autoPostTriggerNow,
+        postedToday: postedTodayRows.length,
+        lastPost: lastAutoPost
+          ? {
+              id: lastAutoPost.id,
+              topic: lastAutoPost.topic,
+              status: lastAutoPost.status,
+              createdAt: lastAutoPost.createdAt,
+            }
+          : null,
       },
       stats,
       activeLlm: activeLlm

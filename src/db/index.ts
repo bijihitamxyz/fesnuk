@@ -52,6 +52,28 @@ const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
   { name: "cooldown_min_minutes", definition: "INTEGER NOT NULL DEFAULT 3" },
   { name: "cooldown_max_minutes", definition: "INTEGER NOT NULL DEFAULT 8" },
   { name: "next_run_at", definition: "TEXT" },
+  { name: "auto_post_enabled", definition: "INTEGER NOT NULL DEFAULT 0" },
+  {
+    name: "auto_post_location",
+    definition: "TEXT NOT NULL DEFAULT 'Pusakanagara, Subang'",
+  },
+  { name: "auto_post_group_urls", definition: "TEXT" },
+  {
+    name: "auto_post_cooldown_min_hours",
+    definition: "INTEGER NOT NULL DEFAULT 3",
+  },
+  {
+    name: "auto_post_cooldown_max_hours",
+    definition: "INTEGER NOT NULL DEFAULT 5",
+  },
+  {
+    name: "auto_post_image_provider",
+    definition: "TEXT NOT NULL DEFAULT 'pollinations'",
+  },
+  { name: "auto_post_image_api_key", definition: "TEXT" },
+  { name: "auto_post_image_base_url", definition: "TEXT" },
+  { name: "auto_post_next_run_at", definition: "INTEGER" },
+  { name: "auto_post_trigger_now", definition: "INTEGER NOT NULL DEFAULT 0" },
 ];
 
 function ensureSettingsColumns(sqlite: Database.Database): void {
@@ -108,7 +130,17 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       next_run_at TEXT,
       blacklist_keywords TEXT NOT NULL DEFAULT '[]',
       telegram_bot_token TEXT,
-      telegram_chat_id TEXT
+      telegram_chat_id TEXT,
+      auto_post_enabled INTEGER NOT NULL DEFAULT 0,
+      auto_post_location TEXT NOT NULL DEFAULT 'Pusakanagara, Subang',
+      auto_post_group_urls TEXT,
+      auto_post_cooldown_min_hours INTEGER NOT NULL DEFAULT 3,
+      auto_post_cooldown_max_hours INTEGER NOT NULL DEFAULT 5,
+      auto_post_image_provider TEXT NOT NULL DEFAULT 'pollinations',
+      auto_post_image_api_key TEXT,
+      auto_post_image_base_url TEXT,
+      auto_post_next_run_at INTEGER,
+      auto_post_trigger_now INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS llm_configs (
@@ -149,6 +181,21 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       ON activity_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_activity_logs_level
       ON activity_logs(level);
+
+    CREATE TABLE IF NOT EXISTS auto_post_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      location TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      caption TEXT NOT NULL,
+      image_prompt TEXT NOT NULL,
+      image_filename TEXT,
+      status TEXT NOT NULL,
+      error_message TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_auto_post_history_created_at
+      ON auto_post_history(created_at DESC);
   `);
 
   ensureSettingsColumns(sqlite);
@@ -283,6 +330,16 @@ export function getAppSettings(): schema.SettingsRow {
       cooldownMaxMinutes: 8,
       nextRunAt: null,
       blacklistKeywords: DEFAULT_BLACKLIST,
+      autoPostEnabled: false,
+      autoPostLocation: "Pusakanagara, Subang",
+      autoPostGroupUrls: null,
+      autoPostCooldownMinHours: 3,
+      autoPostCooldownMaxHours: 5,
+      autoPostImageProvider: "pollinations",
+      autoPostImageApiKey: null,
+      autoPostImageBaseUrl: null,
+      autoPostNextRunAt: null,
+      autoPostTriggerNow: false,
     })
     .run();
   return database.select().from(schema.settings).limit(1).get()!;

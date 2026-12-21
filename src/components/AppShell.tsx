@@ -7,6 +7,7 @@ import {
   Clock,
   Home,
   LogOut,
+  PenSquare,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -15,6 +16,7 @@ import {
 
 const NAV_ITEMS = [
   { href: "/", label: "Beranda", icon: Home },
+  { href: "/autopost", label: "Auto-Post", icon: PenSquare },
   { href: "/account", label: "Akun", icon: User },
   { href: "/rules", label: "Aturan", icon: SlidersHorizontal },
   { href: "/llm", label: "AI", icon: Sparkles },
@@ -111,7 +113,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/85 md:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center px-1.5">
+        <div className="mx-auto grid h-16 max-w-md grid-cols-6 items-center px-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
@@ -124,24 +126,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 transition-colors ${
+                className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl py-1.5 transition-colors ${
                   active
                     ? "text-zinc-950"
                     : "text-zinc-400 hover:text-zinc-700"
                 }`}
               >
                 <span
-                  className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
+                  className={`flex h-7 w-9 items-center justify-center rounded-full transition-colors ${
                     active ? "bg-zinc-950 text-white" : "bg-transparent"
                   }`}
                 >
                   <Icon
-                    className="h-[18px] w-[18px]"
+                    className="h-[17px] w-[17px]"
                     strokeWidth={active ? 2 : 1.5}
                   />
                 </span>
                 <span
-                  className={`text-[10px] leading-none tracking-tight ${
+                  className={`max-w-full truncate text-[10px] leading-none tracking-tight ${
                     active ? "font-semibold text-zinc-950" : "font-medium"
                   }`}
                 >

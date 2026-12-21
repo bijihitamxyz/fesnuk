@@ -39,6 +39,16 @@ export type InteractionAction = (typeof INTERACTION_ACTIONS)[number];
 export const LOG_LEVELS = ["INFO", "WARN", "ERROR", "CHECKPOINT"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
+export const AUTO_POST_IMAGE_PROVIDERS = [
+  "pollinations",
+  "openai",
+  "custom",
+] as const;
+export type AutoPostImageProvider = (typeof AUTO_POST_IMAGE_PROVIDERS)[number];
+
+export const AUTO_POST_STATUSES = ["POSTED", "FAILED"] as const;
+export type AutoPostStatus = (typeof AUTO_POST_STATUSES)[number];
+
 export const accounts = sqliteTable("accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull().default("Akun Facebook Personal"),
@@ -94,6 +104,30 @@ export const settings = sqliteTable("settings", {
     ),
   telegramBotToken: text("telegram_bot_token"),
   telegramChatId: text("telegram_chat_id"),
+  autoPostEnabled: integer("auto_post_enabled", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  autoPostLocation: text("auto_post_location")
+    .notNull()
+    .default("Pusakanagara, Subang"),
+  autoPostGroupUrls: text("auto_post_group_urls"),
+  autoPostCooldownMinHours: integer("auto_post_cooldown_min_hours")
+    .notNull()
+    .default(3),
+  autoPostCooldownMaxHours: integer("auto_post_cooldown_max_hours")
+    .notNull()
+    .default(5),
+  autoPostImageProvider: text("auto_post_image_provider", {
+    enum: AUTO_POST_IMAGE_PROVIDERS,
+  })
+    .notNull()
+    .default("pollinations"),
+  autoPostImageApiKey: text("auto_post_image_api_key"),
+  autoPostImageBaseUrl: text("auto_post_image_base_url"),
+  autoPostNextRunAt: integer("auto_post_next_run_at"),
+  autoPostTriggerNow: integer("auto_post_trigger_now", { mode: "boolean" })
+    .notNull()
+    .default(false),
 });
 
 export const llmConfigs = sqliteTable("llm_configs", {
@@ -137,9 +171,22 @@ export const activityLogs = sqliteTable("activity_logs", {
   createdAt: text("created_at").notNull(),
 });
 
+export const autoPostHistory = sqliteTable("auto_post_history", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  location: text("location").notNull(),
+  topic: text("topic").notNull(),
+  caption: text("caption").notNull(),
+  imagePrompt: text("image_prompt").notNull(),
+  imageFilename: text("image_filename"),
+  status: text("status", { enum: AUTO_POST_STATUSES }).notNull(),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+});
+
 export type AccountRow = typeof accounts.$inferSelect;
 export type NewAccountRow = typeof accounts.$inferInsert;
 export type SettingsRow = typeof settings.$inferSelect;
 export type LlmConfigRow = typeof llmConfigs.$inferSelect;
 export type InteractedPostRow = typeof interactedPosts.$inferSelect;
 export type ActivityLogRow = typeof activityLogs.$inferSelect;
+export type AutoPostHistoryRow = typeof autoPostHistory.$inferSelect;

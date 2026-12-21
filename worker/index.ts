@@ -34,6 +34,7 @@ import {
   sleep,
   type FeedRejectionStats,
 } from "./facebook";
+import { runAutoPostWave } from "./autopost";
 import { acquireWorkerLock, releaseWorkerLock } from "./lockfile";
 
 const BASE_SCROLL_ROUNDS_PER_CYCLE = 7;
@@ -55,7 +56,9 @@ let isCycleRunning = false;
 let shuttingDown = false;
 let activeBrowser: Browser | null = null;
 let lastKnownEnabled = false;
+let lastKnownAutoPostEnabled = false;
 let pendingImmediateStart = false;
+let lastCycleKind: "feed" | "autopost" | null = null;
 let hasAcquiredWorkerLock = false;
 let nextRunAt: number | null = null;
 let schedulerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -124,9 +127,14 @@ async function triggerCheckpointEmergencyStop(
   const account = getPrimaryAccount();
   const screenshotPath = await captureWorkerScreenshot(page, "checkpoint");
 
-  // Disable worker immediately without retry
+  // Disable worker & auto-post immediately without retry
   db.update(settings)
-    .set({ isEnabled: false })
+    .set({
+      isEnabled: false,
+      autoPostEnabled: false,
+      autoPostTriggerNow: false,
+      autoPostNextRunAt: null,
+    })
     .where(eq(settings.id, appSettings.id))
     .run();
 
@@ -805,17 +813,167 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
       activeBrowser = null;
     }
     isCycleRunning = false;
+    lastCycleKind = "feed";
 
-    if (
-      pendingImmediateStart &&
-      !shuttingDown &&
-      getAppSettings().isEnabled &&
-      getPrimaryAccount().status !== "CHECKPOINT"
-    ) {
-      pendingImmediateStart = false;
-      setNextRunAt(null);
-      void executeFeedCycle("dashboard-start");
+    scheduleImmediateFollowUpIfNeeded();
+  }
+}
+
+function scheduleImmediateFollowUpIfNeeded(): void {
+  if (shuttingDown || isCycleRunning) return;
+  const current = getAppSettings();
+  const account = getPrimaryAccount();
+  if (account.status === "CHECKPOINT") {
+    pendingImmediateStart = false;
+    return;
+  }
+
+  if (current.autoPostTriggerNow) {
+    setTimeout(() => {
+      if (!shuttingDown && !isCycleRunning) {
+        void executeAutoPostCycle("manual-trigger");
+      }
+    }, 250);
+    return;
+  }
+
+  if (pendingImmediateStart && current.isEnabled) {
+    pendingImmediateStart = false;
+    setNextRunAt(null);
+    setTimeout(() => {
+      if (!shuttingDown && !isCycleRunning) {
+        void executeFeedCycle("dashboard-start");
+      }
+    }, 250);
+  }
+}
+
+async function executeAutoPostCycle(triggerSource: string): Promise<void> {
+  if (isCycleRunning || shuttingDown) return;
+  isCycleRunning = true;
+
+  let context: BrowserContext | null = null;
+  let page: Page | null = null;
+
+  try {
+    const db = getDb();
+    const appSettings = getAppSettings();
+    const account = getPrimaryAccount();
+
+    // Always consume manual trigger flag once picked up so it runs strictly once
+    if (appSettings.autoPostTriggerNow) {
+      db.update(settings)
+        .set({ autoPostTriggerNow: false })
+        .where(eq(settings.id, appSettings.id))
+        .run();
     }
+
+    if (account.status === "CHECKPOINT") {
+      return;
+    }
+
+    if (!account.cookiesEncrypted) {
+      appendActivityLog({
+        level: "ERROR",
+        message:
+          "Auto-Post tidak dapat berjalan karena cookies akun Facebook belum tersimpan.",
+      });
+      if (appSettings.autoPostEnabled) {
+        const cooldownMin = randomInt(30, 60);
+        db.update(settings)
+          .set({ autoPostNextRunAt: Date.now() + cooldownMin * 60_000 })
+          .where(eq(settings.id, appSettings.id))
+          .run();
+      }
+      return;
+    }
+
+    const decryptedCookiesJson = decryptSecret(account.cookiesEncrypted);
+    const normalizedCookies =
+      parseAndNormalizeFacebookCookies(decryptedCookiesJson);
+    const proxyConfig = parsePlaywrightProxy(account.proxyUrl);
+
+    const headlessResolution = resolvePlaywrightHeadless({
+      defaultHeadless: false,
+    });
+    const headless = headlessResolution.headless;
+    if (
+      headlessResolution.fallbackToHeadless &&
+      headlessResolution.fallbackReason
+    ) {
+      console.warn(`[fb-worker] ${headlessResolution.fallbackReason}`);
+    }
+
+    updateAccountStatus("RUNNING", null);
+
+    const executablePath =
+      process.env.CHROMIUM_EXECUTABLE_PATH?.trim() || undefined;
+    activeBrowser = await chromium.launch(
+      buildChromiumLaunchOptions({
+        headless,
+        executablePath,
+      })
+    );
+
+    context = await activeBrowser.newContext(
+      buildStealthContextOptions({ proxy: proxyConfig })
+    );
+    await applyPlaywrightStealth(context);
+
+    await context.addCookies(normalizedCookies);
+    page = await context.newPage();
+
+    await runAutoPostWave({
+      page,
+      appSettings,
+      language: account.fbLanguage,
+      triggerSource,
+      onCheckpoint: triggerCheckpointEmergencyStop,
+    });
+
+    const latestSettings = getAppSettings();
+    const latestAccount = getPrimaryAccount();
+    if (latestAccount.status !== "CHECKPOINT") {
+      updateAccountStatus(latestSettings.isEnabled ? "IDLE" : "STOPPED", null);
+    }
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const screenshotPath = page
+      ? await captureWorkerScreenshot(page, "autopost-error")
+      : null;
+
+    const db = getDb();
+    const latestSettings = getAppSettings();
+    const latestAccount = getPrimaryAccount();
+    if (latestSettings.autoPostEnabled && latestAccount.status !== "CHECKPOINT") {
+      const safeCooldownMin = randomInt(30, 60);
+      db.update(settings)
+        .set({ autoPostNextRunAt: Date.now() + safeCooldownMin * 60_000 })
+        .where(eq(settings.id, latestSettings.id))
+        .run();
+    }
+
+    if (latestAccount.status !== "CHECKPOINT") {
+      updateAccountStatus(latestSettings.isEnabled ? "IDLE" : "STOPPED", errMsg);
+    }
+
+    appendActivityLog({
+      level: "ERROR",
+      message: `Kesalahan fatal pada siklus Auto-Post: ${errMsg}`,
+      screenshotPath,
+    });
+  } finally {
+    if (context) {
+      await context.close().catch(() => undefined);
+    }
+    if (activeBrowser) {
+      await activeBrowser.close().catch(() => undefined);
+      activeBrowser = null;
+    }
+    isCycleRunning = false;
+    lastCycleKind = "autopost";
+
+    scheduleImmediateFollowUpIfNeeded();
   }
 }
 
@@ -861,6 +1019,7 @@ async function bootstrapWorkerDaemon(): Promise<void> {
   const initialSettings = getAppSettings();
   const initialAccount = getPrimaryAccount();
   lastKnownEnabled = initialSettings.isEnabled;
+  lastKnownAutoPostEnabled = initialSettings.autoPostEnabled;
 
   if (!initialSettings.isEnabled) {
     setNextRunAt(null);
@@ -869,12 +1028,27 @@ async function bootstrapWorkerDaemon(): Promise<void> {
     }
   }
 
-  // Scheduler dinamis berbasis nextRunAt: jalankan gelombang berikutnya otomatis setelah cooldown berakhir
+  // Scheduler dinamis berbasis nextRunAt & autoPostNextRunAt secara bergantian (sequential)
   const scheduleNextEvaluation = (): void => {
     if (shuttingDown) return;
     let pollMs = randomInt(SCHEDULER_CHECK_MIN_MS, SCHEDULER_CHECK_MAX_MS);
-    if (nextRunAt !== null) {
-      const remainingMs = nextRunAt - Date.now();
+    const currentSettings = getAppSettings();
+    const nowMs = Date.now();
+
+    const candidateDeadlines: number[] = [];
+    if (currentSettings.isEnabled && nextRunAt !== null) {
+      candidateDeadlines.push(nextRunAt);
+    }
+    if (
+      currentSettings.autoPostEnabled &&
+      currentSettings.autoPostNextRunAt !== null
+    ) {
+      candidateDeadlines.push(currentSettings.autoPostNextRunAt);
+    }
+
+    if (candidateDeadlines.length > 0) {
+      const soonest = Math.min(...candidateDeadlines);
+      const remainingMs = soonest - nowMs;
       if (remainingMs <= 0) {
         pollMs = 500;
       } else if (remainingMs < pollMs) {
@@ -889,9 +1063,29 @@ async function bootstrapWorkerDaemon(): Promise<void> {
       if (!isCycleRunning) {
         const current = getAppSettings();
         const account = getPrimaryAccount();
+        const now = Date.now();
 
-        if (current.isEnabled && account.status !== "CHECKPOINT") {
-          if (nextRunAt === null || Date.now() >= nextRunAt) {
+        if (account.status !== "CHECKPOINT") {
+          const manualAutoPost = Boolean(current.autoPostTriggerNow);
+          const scheduledAutoPostDue =
+            current.autoPostEnabled &&
+            (current.autoPostNextRunAt === null ||
+              now >= current.autoPostNextRunAt);
+          const feedDue =
+            current.isEnabled && (nextRunAt === null || now >= nextRunAt);
+
+          if (manualAutoPost) {
+            void executeAutoPostCycle("manual-trigger");
+          } else if (feedDue && scheduledAutoPostDue) {
+            // Bergantian (sequential) agar tidak pernah membuka 2 browser sekaligus
+            if (lastCycleKind === "feed") {
+              void executeAutoPostCycle("scheduled-wave");
+            } else {
+              void executeFeedCycle("dynamic-schedule");
+            }
+          } else if (scheduledAutoPostDue) {
+            void executeAutoPostCycle("scheduled-wave");
+          } else if (feedDue) {
             void executeFeedCycle("dynamic-schedule");
           }
         }
@@ -902,31 +1096,65 @@ async function bootstrapWorkerDaemon(): Promise<void> {
   };
   scheduleNextEvaluation();
 
-  // Poller ringan agar tombol Start / Stop di Dashboard direspons instan tanpa menunggu cooldown
+  // Poller ringan agar tombol Start / Stop & Pemicu Manual Auto-Post di Dashboard direspons instan
   controlPollerTimer = setInterval(() => {
     if (shuttingDown) return;
     const current = getAppSettings();
+    const account = getPrimaryAccount();
+
     if (current.isEnabled && !lastKnownEnabled) {
       lastKnownEnabled = true;
       setNextRunAt(null);
       if (isCycleRunning) {
         pendingImmediateStart = true;
-      } else {
+      } else if (account.status !== "CHECKPOINT") {
         void executeFeedCycle("dashboard-start");
       }
     } else if (!current.isEnabled && lastKnownEnabled) {
       lastKnownEnabled = false;
       pendingImmediateStart = false;
       setNextRunAt(null);
-      if (!isCycleRunning && getPrimaryAccount().status !== "CHECKPOINT") {
+      if (!isCycleRunning && account.status !== "CHECKPOINT") {
         updateAccountStatus("STOPPED", null);
       }
     }
+
+    if (current.autoPostEnabled && !lastKnownAutoPostEnabled) {
+      lastKnownAutoPostEnabled = true;
+      if (
+        !isCycleRunning &&
+        account.status !== "CHECKPOINT" &&
+        (current.autoPostNextRunAt === null ||
+          Date.now() >= current.autoPostNextRunAt)
+      ) {
+        void executeAutoPostCycle("dashboard-enable");
+      }
+    } else if (!current.autoPostEnabled && lastKnownAutoPostEnabled) {
+      lastKnownAutoPostEnabled = false;
+    }
+
+    if (
+      current.autoPostTriggerNow &&
+      !isCycleRunning &&
+      account.status !== "CHECKPOINT"
+    ) {
+      void executeAutoPostCycle("manual-trigger");
+    }
   }, CONTROL_POLL_INTERVAL_MS);
 
-  if (initialSettings.isEnabled && initialAccount.status !== "CHECKPOINT") {
-    setNextRunAt(null);
-    void executeFeedCycle("startup");
+  if (initialAccount.status !== "CHECKPOINT") {
+    if (initialSettings.autoPostTriggerNow) {
+      void executeAutoPostCycle("manual-trigger");
+    } else if (initialSettings.isEnabled) {
+      setNextRunAt(null);
+      void executeFeedCycle("startup");
+    } else if (
+      initialSettings.autoPostEnabled &&
+      (initialSettings.autoPostNextRunAt === null ||
+        Date.now() >= initialSettings.autoPostNextRunAt)
+    ) {
+      void executeAutoPostCycle("startup");
+    }
   }
 }
 

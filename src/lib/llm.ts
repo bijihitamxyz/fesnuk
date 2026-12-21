@@ -122,6 +122,22 @@ export interface TestLlmConnectionResult {
 
 const REQUEST_TIMEOUT_MS = 25_000;
 
+export interface StructuredLlmRequest {
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}
+
+export interface StructuredLlmResponse {
+  text: string;
+  provider: LlmProvider;
+  model: string;
+  usedFallback: boolean;
+  warning?: string;
+}
+
 function normalizeBaseUrl(provider: LlmProvider, customUrl?: string | null): string {
   const trimmed = customUrl?.trim();
   const base = trimmed || LLM_PROVIDER_PRESETS[provider].defaultBaseUrl;
@@ -154,9 +170,10 @@ function cleanGeneratedComment(raw: string): string {
   return cleaned;
 }
 
-async function callGeminiApi(
+async function requestGeminiRaw(
   config: RuntimeLlmConfig,
-  postText: string
+  userPrompt: string,
+  options?: { maxTokens?: number; timeoutMs?: number }
 ): Promise<string> {
   const apiKey = config.apiKey?.trim();
   if (!apiKey) {
@@ -180,19 +197,15 @@ async function callGeminiApi(
       contents: [
         {
           role: "user",
-          parts: [
-            {
-              text: `Berikut adalah teks postingan beranda Facebook teman:\n\n"""\n${postText}\n"""\n\nTuliskan 1 komentar singkat yang natural sesuai instruksi sistem:`,
-            },
-          ],
+          parts: [{ text: userPrompt }],
         },
       ],
       generationConfig: {
         temperature: config.temperature,
-        maxOutputTokens: 150,
+        maxOutputTokens: options?.maxTokens ?? 150,
       },
     }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(options?.timeoutMs ?? REQUEST_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -215,19 +228,36 @@ async function callGeminiApi(
       .join("")
       .trim() ?? "";
 
-  const cleaned = cleanGeneratedComment(rawText);
-  if (!cleaned) {
+  if (!rawText) {
     throw new Error(
       `Respons Gemini kosong (finishReason: ${data.candidates?.[0]?.finishReason ?? "unknown"}).`
     );
   }
 
+  return rawText;
+}
+
+async function callGeminiApi(
+  config: RuntimeLlmConfig,
+  postText: string
+): Promise<string> {
+  const rawText = await requestGeminiRaw(
+    config,
+    `Berikut adalah teks postingan beranda Facebook teman:\n\n"""\n${postText}\n"""\n\nTuliskan 1 komentar singkat yang natural sesuai instruksi sistem:`
+  );
+
+  const cleaned = cleanGeneratedComment(rawText);
+  if (!cleaned) {
+    throw new Error("Respons Gemini kosong setelah dibersihkan.");
+  }
+
   return cleaned;
 }
 
-async function callOpenAiCompatibleApi(
+async function requestOpenAiCompatibleRaw(
   config: RuntimeLlmConfig,
-  postText: string
+  userPrompt: string,
+  options?: { maxTokens?: number; timeoutMs?: number }
 ): Promise<string> {
   const preset = LLM_PROVIDER_PRESETS[config.provider];
   const apiKey = config.apiKey?.trim();
@@ -262,7 +292,7 @@ async function callOpenAiCompatibleApi(
     body: JSON.stringify({
       model: config.model.trim(),
       temperature: config.temperature,
-      max_tokens: 180,
+      max_tokens: options?.maxTokens ?? 180,
       messages: [
         {
           role: "system",
@@ -270,11 +300,11 @@ async function callOpenAiCompatibleApi(
         },
         {
           role: "user",
-          content: `Berikut adalah teks postingan beranda Facebook teman:\n\n"""\n${postText}\n"""\n\nTuliskan 1 komentar singkat yang natural sesuai instruksi sistem:`,
+          content: userPrompt,
         },
       ],
     }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(options?.timeoutMs ?? REQUEST_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -291,12 +321,39 @@ async function callOpenAiCompatibleApi(
   };
 
   const rawText = data.choices?.[0]?.message?.content?.trim() ?? "";
+  if (!rawText) {
+    throw new Error(`Respons ${preset.label} kosong.`);
+  }
+
+  return rawText;
+}
+
+async function callOpenAiCompatibleApi(
+  config: RuntimeLlmConfig,
+  postText: string
+): Promise<string> {
+  const rawText = await requestOpenAiCompatibleRaw(
+    config,
+    `Berikut adalah teks postingan beranda Facebook teman:\n\n"""\n${postText}\n"""\n\nTuliskan 1 komentar singkat yang natural sesuai instruksi sistem:`
+  );
+
   const cleaned = cleanGeneratedComment(rawText);
   if (!cleaned) {
-    throw new Error(`Respons ${preset.label} kosong atau tidak menghasilkan komentar.`);
+    throw new Error("Respons LLM kosong atau tidak menghasilkan komentar.");
   }
 
   return cleaned;
+}
+
+async function invokeProviderRaw(
+  config: RuntimeLlmConfig,
+  userPrompt: string,
+  options?: { maxTokens?: number; timeoutMs?: number }
+): Promise<string> {
+  if (config.provider === "gemini") {
+    return requestGeminiRaw(config, userPrompt, options);
+  }
+  return requestOpenAiCompatibleRaw(config, userPrompt, options);
 }
 
 async function invokeProvider(
@@ -421,6 +478,87 @@ export async function generateComment(
       activeRow.fallbackAction,
       `LLM utama gagal (${primaryMsg}). Menjalankan aksi fallback: ${activeRow.fallbackAction}.`
     );
+  }
+}
+
+/**
+ * Invokes the configured active LLM (with automatic fallback provider if enabled)
+ * for structured tasks such as Auto-Post topic selection & JSON generation.
+ */
+export async function generateStructuredLlmText(
+  request: StructuredLlmRequest
+): Promise<StructuredLlmResponse> {
+  const db = getDb();
+  const activeRow = db
+    .select()
+    .from(llmConfigs)
+    .where(eq(llmConfigs.isActive, true))
+    .limit(1)
+    .get();
+
+  if (!activeRow) {
+    throw new Error(
+      "Belum ada konfigurasi AI / LLM utama (isActive = true) di database."
+    );
+  }
+
+  const primaryRuntime: RuntimeLlmConfig = {
+    ...hydrateConfigFromRow(activeRow),
+    systemPrompt: request.systemPrompt,
+    temperature: request.temperature ?? activeRow.temperature,
+  };
+
+  const callOpts = {
+    maxTokens: request.maxTokens ?? 700,
+    timeoutMs: request.timeoutMs ?? 40_000,
+  };
+
+  try {
+    const text = await invokeProviderRaw(
+      primaryRuntime,
+      request.userPrompt,
+      callOpts
+    );
+    return {
+      text,
+      provider: activeRow.provider,
+      model: activeRow.model,
+      usedFallback: false,
+    };
+  } catch (primaryErr) {
+    const primaryMsg =
+      primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+
+    if (activeRow.fallbackAction === "use_fallback_provider") {
+      const fallbackRow = db
+        .select()
+        .from(llmConfigs)
+        .where(eq(llmConfigs.isFallback, true))
+        .limit(1)
+        .get();
+
+      if (fallbackRow && fallbackRow.id !== activeRow.id) {
+        const fallbackRuntime: RuntimeLlmConfig = {
+          ...hydrateConfigFromRow(fallbackRow),
+          systemPrompt: request.systemPrompt,
+          temperature: request.temperature ?? fallbackRow.temperature,
+        };
+        const text = await invokeProviderRaw(
+          fallbackRuntime,
+          request.userPrompt,
+          callOpts
+        );
+        return {
+          text,
+          provider: fallbackRow.provider,
+          model: fallbackRow.model,
+          usedFallback: true,
+          warning: `Provider utama gagal (${primaryMsg}); berhasil menggunakan fallback ${fallbackRow.provider}/${fallbackRow.model}.`,
+        };
+      }
+    }
+
+    throw new Error(`LLM utama (${activeRow.provider}/${activeRow.model}) gagal: ${primaryMsg}`);
   }
 }
 

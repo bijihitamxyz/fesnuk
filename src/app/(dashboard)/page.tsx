@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageSquare,
+  PenSquare,
   Play,
   RefreshCw,
   SkipForward,
@@ -45,6 +46,21 @@ interface DashboardPayload {
     cooldownMinMinutes: number;
     cooldownMaxMinutes: number;
     nextRunAt: string | null;
+  };
+  autoPost: {
+    enabled: boolean;
+    location: string;
+    cooldownMinHours: number;
+    cooldownMaxHours: number;
+    nextRunAt: number | null;
+    triggerNow: boolean;
+    postedToday: number;
+    lastPost: {
+      id: number;
+      topic: string;
+      status: "POSTED" | "FAILED";
+      createdAt: string;
+    } | null;
   };
   stats: {
     likesToday: number;
@@ -130,6 +146,32 @@ function formatNextWaveEstimate(
 
   const remainingMin = Math.max(1, Math.ceil(diffMs / 60_000));
   return `${timeLabel} (±${remainingMin} mnt)`;
+}
+
+function formatAutoPostCountdown(
+  nextRunAtMs: number | null,
+  serverTimeIso: string
+): string | null {
+  if (!nextRunAtMs || !Number.isFinite(nextRunAtMs)) return null;
+  const nowMs = Date.parse(serverTimeIso);
+  const referenceMs = Number.isNaN(nowMs) ? Date.now() : nowMs;
+  const diffMs = nextRunAtMs - referenceMs;
+
+  const timeLabel = new Date(nextRunAtMs).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  if (diffMs <= 0) {
+    return `${timeLabel} (segera mulai)`;
+  }
+
+  const totalMin = Math.max(1, Math.ceil(diffMs / 60_000));
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  const duration =
+    hours > 0 ? (mins > 0 ? `${hours}j ${mins}m` : `${hours}j`) : `${mins}m`;
+  return `${timeLabel} (±${duration})`;
 }
 
 function isInteractionLog(log: ActivityLogRow): boolean {
@@ -250,6 +292,11 @@ export default function DashboardPage() {
   const nextWaveEstimate =
     data && effectiveStatus === "IDLE" && data.worker.isEnabled
       ? formatNextWaveEstimate(data.worker.nextRunAt, data.serverTimeIso)
+      : null;
+
+  const autoPostCountdown =
+    data && data.autoPost.enabled
+      ? formatAutoPostCountdown(data.autoPost.nextRunAt, data.serverTimeIso)
       : null;
 
   const llmReady = Boolean(
@@ -376,6 +423,60 @@ export default function DashboardPage() {
                 </span>
               )}
             </div>
+
+            {/* Compact Auto-Post Status & Countdown Bar */}
+            <Link
+              href="/autopost"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50/80 px-3 py-2 text-xs transition-colors hover:border-zinc-300 hover:bg-zinc-100/70"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <PenSquare
+                  className="h-3.5 w-3.5 shrink-0 text-zinc-500"
+                  strokeWidth={1.75}
+                />
+                <span className="font-semibold text-zinc-900">Auto-Post</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    data.autoPost.enabled
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-zinc-200 bg-white text-zinc-500"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      data.autoPost.enabled ? "bg-emerald-500" : "bg-zinc-400"
+                    }`}
+                  />
+                  {data.autoPost.enabled ? "Aktif" : "Nonaktif"}
+                </span>
+                <span className="truncate text-[11px] text-zinc-500">
+                  {data.autoPost.location}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {data.autoPost.triggerNow ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-zinc-900 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium text-white">
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    <span>Tes 1x antre</span>
+                  </span>
+                ) : data.autoPost.enabled ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                    <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span>
+                      {autoPostCountdown
+                        ? `Posting ${autoPostCountdown}`
+                        : "Siap posting"}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-zinc-400">
+                    {data.autoPost.cooldownMinHours}–
+                    {data.autoPost.cooldownMaxHours}j · Atur →
+                  </span>
+                )}
+              </div>
+            </Link>
           </div>
 
           {/* Middle Row: 3 Clickable Status Pills */}
