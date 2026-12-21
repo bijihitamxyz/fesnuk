@@ -4,6 +4,12 @@ import { appendActivityLog, getAppSettings, getDb } from "@/db";
 import { autoPostHistory, settings } from "@/db/schema";
 import { isRequestAuthenticated } from "@/lib/auth";
 import { encryptSecret, getEncryptedFieldStatus } from "@/lib/crypto";
+import {
+  normalizeAutoPostCaptionStyle,
+  normalizeAutoPostImageStyle,
+  parseAutoPostCategories,
+} from "@/lib/autopost-config";
+import { DEFAULT_AUTO_POST_IMAGE_MODEL } from "@/lib/image-api";
 import { autoPostSettingsUpdateSchema } from "@/lib/validators";
 
 export const runtime = "nodejs";
@@ -14,6 +20,11 @@ function serializeAutoPostSettings(row: ReturnType<typeof getAppSettings>) {
   return {
     autoPostEnabled: row.autoPostEnabled,
     autoPostLocation: row.autoPostLocation,
+    autoPostCategories: parseAutoPostCategories(row.autoPostCategories),
+    autoPostCaptionStyle: normalizeAutoPostCaptionStyle(
+      row.autoPostCaptionStyle
+    ),
+    autoPostImageStyle: normalizeAutoPostImageStyle(row.autoPostImageStyle),
     autoPostGroupUrls: row.autoPostGroupUrls ?? "",
     autoPostCooldownMinHours: row.autoPostCooldownMinHours,
     autoPostCooldownMaxHours: row.autoPostCooldownMaxHours,
@@ -21,6 +32,7 @@ function serializeAutoPostSettings(row: ReturnType<typeof getAppSettings>) {
     hasImageApiKey: keyMeta.hasValue,
     imageApiKeyMasked: keyMeta.maskedValue,
     autoPostImageBaseUrl: row.autoPostImageBaseUrl ?? "",
+    autoPostImageModel: row.autoPostImageModel || DEFAULT_AUTO_POST_IMAGE_MODEL,
     autoPostNextRunAt: row.autoPostNextRunAt ?? null,
     autoPostTriggerNow: row.autoPostTriggerNow,
   };
@@ -133,26 +145,41 @@ export async function PUT(req: NextRequest) {
       nextRunAt = null;
     }
 
+    const nextCategories = data.autoPostCategories
+      ? parseAutoPostCategories(data.autoPostCategories)
+      : parseAutoPostCategories(current.autoPostCategories);
+    const nextCaptionStyle =
+      data.autoPostCaptionStyle ??
+      normalizeAutoPostCaptionStyle(current.autoPostCaptionStyle);
+    const nextImageStyle =
+      data.autoPostImageStyle ??
+      normalizeAutoPostImageStyle(current.autoPostImageStyle);
+
     db.update(settings)
       .set({
         autoPostEnabled: data.autoPostEnabled,
         autoPostLocation: data.autoPostLocation,
+        autoPostCategories: JSON.stringify(nextCategories),
+        autoPostCaptionStyle: nextCaptionStyle,
+        autoPostImageStyle: nextImageStyle,
         autoPostGroupUrls: data.autoPostGroupUrls,
         autoPostCooldownMinHours: data.autoPostCooldownMinHours,
         autoPostCooldownMaxHours: data.autoPostCooldownMaxHours,
         autoPostImageProvider: data.autoPostImageProvider,
         autoPostImageApiKey: nextEncryptedKey,
         autoPostImageBaseUrl: data.autoPostImageBaseUrl,
+        autoPostImageModel: data.autoPostImageModel,
         autoPostNextRunAt: nextRunAt,
       })
       .where(eq(settings.id, current.id))
       .run();
 
     const updated = getAppSettings();
+    const activeCatCount = nextCategories.filter((c) => c.enabled).length;
 
     appendActivityLog({
       level: "INFO",
-      message: `Pengaturan Auto-Post diperbarui (Status: ${updated.autoPostEnabled ? "Aktif" : "Nonaktif"} | Lokasi: ${updated.autoPostLocation} | Jeda: ${updated.autoPostCooldownMinHours}–${updated.autoPostCooldownMaxHours} jam | Foto: ${updated.autoPostImageProvider}).`,
+      message: `Pengaturan Auto-Post diperbarui (Status: ${updated.autoPostEnabled ? "Aktif" : "Nonaktif"} | Lokasi: ${updated.autoPostLocation} | Kategori aktif: ${activeCatCount}/${nextCategories.length} | Gaya: ${nextCaptionStyle}/${nextImageStyle} | Jeda: ${updated.autoPostCooldownMinHours}–${updated.autoPostCooldownMaxHours} jam | Foto: ${updated.autoPostImageProvider}${updated.autoPostImageProvider !== "pollinations" ? ` / ${updated.autoPostImageModel}` : ""}).`,
     });
 
     return NextResponse.json({

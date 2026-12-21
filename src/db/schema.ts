@@ -46,6 +46,64 @@ export const AUTO_POST_IMAGE_PROVIDERS = [
 ] as const;
 export type AutoPostImageProvider = (typeof AUTO_POST_IMAGE_PROVIDERS)[number];
 
+export const AUTO_POST_CAPTION_STYLES = [
+  "santai_warga",
+  "celetukan_singkat",
+  "nanya_rekomendasi",
+] as const;
+export type AutoPostCaptionStyle = (typeof AUTO_POST_CAPTION_STYLES)[number];
+
+export const AUTO_POST_IMAGE_STYLES = [
+  "hp_candid",
+  "suasana_lokal",
+  "kuliner_closeup",
+] as const;
+export type AutoPostImageStyle = (typeof AUTO_POST_IMAGE_STYLES)[number];
+
+export interface AutoPostCategory {
+  id: string;
+  label: string;
+  keywords: string;
+  enabled: boolean;
+}
+
+export const DEFAULT_AUTO_POST_CATEGORIES: ReadonlyArray<AutoPostCategory> = [
+  {
+    id: "kuliner",
+    label: "Kuliner & Jajanan",
+    keywords: "kuliner jajanan warung makan bakso seblak kopi",
+    enabled: true,
+  },
+  {
+    id: "hiburan",
+    label: "Pasar Malam & Hiburan",
+    keywords: "pasar malam orsel hiburan organ tunggal acara",
+    enabled: true,
+  },
+  {
+    id: "info_warga",
+    label: "Info Warga & Cuaca",
+    keywords: "info warga jalan hujan macet suasana",
+    enabled: true,
+  },
+  {
+    id: "wisata",
+    label: "Wisata & Nongkrong",
+    keywords: "wisata nongkrong pantai tempat santai",
+    enabled: false,
+  },
+  {
+    id: "umkm",
+    label: "UMKM & Pasar",
+    keywords: "pasar jualan murah promo lokal",
+    enabled: false,
+  },
+];
+
+export const DEFAULT_AUTO_POST_CATEGORIES_JSON = JSON.stringify(
+  DEFAULT_AUTO_POST_CATEGORIES
+);
+
 export const AUTO_POST_STATUSES = ["POSTED", "FAILED"] as const;
 export type AutoPostStatus = (typeof AUTO_POST_STATUSES)[number];
 
@@ -110,6 +168,19 @@ export const settings = sqliteTable("settings", {
   autoPostLocation: text("auto_post_location")
     .notNull()
     .default("Pusakanagara, Subang"),
+  autoPostCategories: text("auto_post_categories")
+    .notNull()
+    .default(DEFAULT_AUTO_POST_CATEGORIES_JSON),
+  autoPostCaptionStyle: text("auto_post_caption_style", {
+    enum: AUTO_POST_CAPTION_STYLES,
+  })
+    .notNull()
+    .default("santai_warga"),
+  autoPostImageStyle: text("auto_post_image_style", {
+    enum: AUTO_POST_IMAGE_STYLES,
+  })
+    .notNull()
+    .default("hp_candid"),
   autoPostGroupUrls: text("auto_post_group_urls"),
   autoPostCooldownMinHours: integer("auto_post_cooldown_min_hours")
     .notNull()
@@ -124,6 +195,9 @@ export const settings = sqliteTable("settings", {
     .default("pollinations"),
   autoPostImageApiKey: text("auto_post_image_api_key"),
   autoPostImageBaseUrl: text("auto_post_image_base_url"),
+  autoPostImageModel: text("auto_post_image_model")
+    .notNull()
+    .default("gpt-image-1"),
   autoPostNextRunAt: integer("auto_post_next_run_at"),
   autoPostTriggerNow: integer("auto_post_trigger_now", { mode: "boolean" })
     .notNull()

@@ -39,6 +39,11 @@ declare global {
   var __fesnukBootstrapped: boolean | undefined;
 }
 
+const DEFAULT_AUTO_POST_CATEGORIES_SQL = schema.DEFAULT_AUTO_POST_CATEGORIES_JSON.replace(
+  /'/g,
+  "''"
+);
+
 const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
   name: string;
   definition: string;
@@ -57,6 +62,18 @@ const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
     name: "auto_post_location",
     definition: "TEXT NOT NULL DEFAULT 'Pusakanagara, Subang'",
   },
+  {
+    name: "auto_post_categories",
+    definition: `TEXT NOT NULL DEFAULT '${DEFAULT_AUTO_POST_CATEGORIES_SQL}'`,
+  },
+  {
+    name: "auto_post_caption_style",
+    definition: "TEXT NOT NULL DEFAULT 'santai_warga'",
+  },
+  {
+    name: "auto_post_image_style",
+    definition: "TEXT NOT NULL DEFAULT 'hp_candid'",
+  },
   { name: "auto_post_group_urls", definition: "TEXT" },
   {
     name: "auto_post_cooldown_min_hours",
@@ -72,6 +89,10 @@ const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
   },
   { name: "auto_post_image_api_key", definition: "TEXT" },
   { name: "auto_post_image_base_url", definition: "TEXT" },
+  {
+    name: "auto_post_image_model",
+    definition: "TEXT NOT NULL DEFAULT 'gpt-image-1'",
+  },
   { name: "auto_post_next_run_at", definition: "INTEGER" },
   { name: "auto_post_trigger_now", definition: "INTEGER NOT NULL DEFAULT 0" },
 ];
@@ -133,12 +154,16 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       telegram_chat_id TEXT,
       auto_post_enabled INTEGER NOT NULL DEFAULT 0,
       auto_post_location TEXT NOT NULL DEFAULT 'Pusakanagara, Subang',
+      auto_post_categories TEXT NOT NULL DEFAULT '${DEFAULT_AUTO_POST_CATEGORIES_SQL}',
+      auto_post_caption_style TEXT NOT NULL DEFAULT 'santai_warga',
+      auto_post_image_style TEXT NOT NULL DEFAULT 'hp_candid',
       auto_post_group_urls TEXT,
       auto_post_cooldown_min_hours INTEGER NOT NULL DEFAULT 3,
       auto_post_cooldown_max_hours INTEGER NOT NULL DEFAULT 5,
       auto_post_image_provider TEXT NOT NULL DEFAULT 'pollinations',
       auto_post_image_api_key TEXT,
       auto_post_image_base_url TEXT,
+      auto_post_image_model TEXT NOT NULL DEFAULT 'gpt-image-1',
       auto_post_next_run_at INTEGER,
       auto_post_trigger_now INTEGER NOT NULL DEFAULT 0
     );
@@ -332,12 +357,16 @@ export function getAppSettings(): schema.SettingsRow {
       blacklistKeywords: DEFAULT_BLACKLIST,
       autoPostEnabled: false,
       autoPostLocation: "Pusakanagara, Subang",
+      autoPostCategories: schema.DEFAULT_AUTO_POST_CATEGORIES_JSON,
+      autoPostCaptionStyle: "santai_warga",
+      autoPostImageStyle: "hp_candid",
       autoPostGroupUrls: null,
       autoPostCooldownMinHours: 3,
       autoPostCooldownMaxHours: 5,
       autoPostImageProvider: "pollinations",
       autoPostImageApiKey: null,
       autoPostImageBaseUrl: null,
+      autoPostImageModel: "gpt-image-1",
       autoPostNextRunAt: null,
       autoPostTriggerNow: false,
     })

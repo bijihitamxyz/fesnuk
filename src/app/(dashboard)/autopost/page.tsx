@@ -3,23 +3,44 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Clock,
   Image as ImageIcon,
+  ListFilter,
   Loader2,
   MapPin,
   PenSquare,
+  PlugZap,
+  Plus,
   RefreshCw,
   Save,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
-import type { AutoPostHistoryRow, AutoPostImageProvider } from "@/db/schema";
+import type {
+  AutoPostCaptionStyle,
+  AutoPostCategory,
+  AutoPostHistoryRow,
+  AutoPostImageProvider,
+  AutoPostImageStyle,
+} from "@/db/schema";
+import {
+  AUTO_POST_CAPTION_STYLE_OPTIONS,
+  AUTO_POST_IMAGE_STYLE_OPTIONS,
+  cloneDefaultAutoPostCategories,
+  createCustomCategoryId,
+  isDefaultAutoPostCategoryId,
+  normalizeCategoryKeywords,
+} from "@/lib/autopost-config";
 
 interface AutoPostSettingsDto {
   autoPostEnabled: boolean;
   autoPostLocation: string;
+  autoPostCategories: AutoPostCategory[];
+  autoPostCaptionStyle: AutoPostCaptionStyle;
+  autoPostImageStyle: AutoPostImageStyle;
   autoPostGroupUrls: string;
   autoPostCooldownMinHours: number;
   autoPostCooldownMaxHours: number;
@@ -27,8 +48,21 @@ interface AutoPostSettingsDto {
   hasImageApiKey: boolean;
   imageApiKeyMasked: string;
   autoPostImageBaseUrl: string;
+  autoPostImageModel: string;
   autoPostNextRunAt: number | null;
   autoPostTriggerNow: boolean;
+}
+
+interface ImageModelsFetchState {
+  type: "ok" | "err";
+  text: string;
+}
+
+interface ImageApiTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+  modelFound: boolean;
 }
 
 interface AutoPostPayload {
@@ -82,6 +116,14 @@ export default function AutoPostPage() {
 
   const [enabled, setEnabled] = useState(false);
   const [location, setLocation] = useState("Pusakanagara, Subang");
+  const [categories, setCategories] = useState<AutoPostCategory[]>(() =>
+    cloneDefaultAutoPostCategories()
+  );
+  const [customCategoryInput, setCustomCategoryInput] = useState("");
+  const [captionStyle, setCaptionStyle] =
+    useState<AutoPostCaptionStyle>("santai_warga");
+  const [imageStyle, setImageStyle] =
+    useState<AutoPostImageStyle>("hp_candid");
   const [groupUrls, setGroupUrls] = useState("");
   const [cooldownMinHours, setCooldownMinHours] = useState(3);
   const [cooldownMaxHours, setCooldownMaxHours] = useState(5);
@@ -91,8 +133,19 @@ export default function AutoPostPage() {
   const [imageApiKey, setImageApiKey] = useState("");
   const [clearImageApiKey, setClearImageApiKey] = useState(false);
   const [imageBaseUrl, setImageBaseUrl] = useState("");
+  const [imageModel, setImageModel] = useState("gpt-image-1");
   const [nextRunAt, setNextRunAt] = useState<number | null>(null);
   const [triggerNow, setTriggerNow] = useState(false);
+
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchedImageModels, setFetchedImageModels] = useState<string[]>([]);
+  const [fetchedOtherModels, setFetchedOtherModels] = useState<string[]>([]);
+  const [modelsFeedback, setModelsFeedback] =
+    useState<ImageModelsFetchState | null>(null);
+
+  const [testingImageApi, setTestingImageApi] = useState(false);
+  const [imageApiTestResult, setImageApiTestResult] =
+    useState<ImageApiTestResult | null>(null);
 
   const [history, setHistory] = useState<AutoPostHistoryRow[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -120,11 +173,19 @@ export default function AutoPostPage() {
       if (hydrateForm) {
         setEnabled(s.autoPostEnabled);
         setLocation(s.autoPostLocation);
+        setCategories(
+          Array.isArray(s.autoPostCategories) && s.autoPostCategories.length > 0
+            ? s.autoPostCategories
+            : cloneDefaultAutoPostCategories()
+        );
+        setCaptionStyle(s.autoPostCaptionStyle || "santai_warga");
+        setImageStyle(s.autoPostImageStyle || "hp_candid");
         setGroupUrls(s.autoPostGroupUrls);
         setCooldownMinHours(s.autoPostCooldownMinHours);
         setCooldownMaxHours(s.autoPostCooldownMaxHours);
         setImageProvider(s.autoPostImageProvider);
         setImageBaseUrl(s.autoPostImageBaseUrl);
+        setImageModel(s.autoPostImageModel || "gpt-image-1");
         setImageApiKey("");
         setClearImageApiKey(false);
       }
@@ -160,6 +221,9 @@ export default function AutoPostPage() {
         body: JSON.stringify({
           autoPostEnabled: enabled,
           autoPostLocation: location,
+          autoPostCategories: categories,
+          autoPostCaptionStyle: captionStyle,
+          autoPostImageStyle: imageStyle,
           autoPostGroupUrls: groupUrls,
           autoPostCooldownMinHours: Number(cooldownMinHours),
           autoPostCooldownMaxHours: Number(cooldownMaxHours),
@@ -167,6 +231,7 @@ export default function AutoPostPage() {
           autoPostImageApiKey: imageApiKey.trim() || undefined,
           clearImageApiKey,
           autoPostImageBaseUrl: imageBaseUrl.trim() || null,
+          autoPostImageModel: imageModel.trim() || "gpt-image-1",
         }),
       });
 
@@ -187,12 +252,21 @@ export default function AutoPostPage() {
       if (data.settings) {
         setEnabled(data.settings.autoPostEnabled);
         setLocation(data.settings.autoPostLocation);
+        setCategories(
+          Array.isArray(data.settings.autoPostCategories) &&
+            data.settings.autoPostCategories.length > 0
+            ? data.settings.autoPostCategories
+            : cloneDefaultAutoPostCategories()
+        );
+        setCaptionStyle(data.settings.autoPostCaptionStyle || "santai_warga");
+        setImageStyle(data.settings.autoPostImageStyle || "hp_candid");
         setGroupUrls(data.settings.autoPostGroupUrls);
         setCooldownMinHours(data.settings.autoPostCooldownMinHours);
         setCooldownMaxHours(data.settings.autoPostCooldownMaxHours);
         setImageProvider(data.settings.autoPostImageProvider);
         setHasImageApiKey(data.settings.hasImageApiKey);
         setImageBaseUrl(data.settings.autoPostImageBaseUrl);
+        setImageModel(data.settings.autoPostImageModel || "gpt-image-1");
         setNextRunAt(data.settings.autoPostNextRunAt);
         setImageApiKey("");
         setClearImageApiKey(false);
@@ -250,8 +324,178 @@ export default function AutoPostPage() {
     }
   }
 
+  function resetByokDiagnostics() {
+    setFetchedImageModels([]);
+    setFetchedOtherModels([]);
+    setModelsFeedback(null);
+    setImageApiTestResult(null);
+  }
+
+  async function handleFetchImageModels() {
+    setModelsFeedback(null);
+    setFetchingModels(true);
+    try {
+      const res = await fetch("/api/autopost/image-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: imageProvider,
+          endpointUrl: imageBaseUrl.trim() || null,
+          apiKey: imageApiKey.trim() || undefined,
+          ignoreSavedKey: clearImageApiKey,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        models?: string[];
+        imageModels?: string[];
+        otherModels?: string[];
+        total?: number;
+        imageCount?: number;
+        latencyMs?: number;
+      };
+
+      if (!res.ok || !data.ok) {
+        setModelsFeedback({
+          type: "err",
+          text: data.error || "Gagal mengambil daftar model dari API.",
+        });
+        return;
+      }
+
+      const imgList = Array.isArray(data.imageModels) ? data.imageModels : [];
+      const otherList = Array.isArray(data.otherModels)
+        ? data.otherModels
+        : [];
+      const allList = Array.isArray(data.models)
+        ? data.models
+        : [...imgList, ...otherList];
+
+      setFetchedImageModels(imgList);
+      setFetchedOtherModels(otherList);
+
+      if (!imageModel.trim() && allList.length > 0) {
+        setImageModel(allList[0]);
+      }
+
+      const total = data.total ?? allList.length;
+      const imageCount = data.imageCount ?? imgList.length;
+      const latencySuffix =
+        typeof data.latencyMs === "number" ? ` · ${data.latencyMs} ms` : "";
+
+      setModelsFeedback({
+        type: "ok",
+        text:
+          total === 0
+            ? `Endpoint merespons tanpa daftar model${latencySuffix}.`
+            : imageCount > 0
+              ? `${total} model ditemukan (${imageCount} model gambar diprioritaskan)${latencySuffix}.`
+              : `${total} model ditemukan${latencySuffix}.`,
+      });
+    } catch {
+      setModelsFeedback({
+        type: "err",
+        text: "Gagal menghubungi server saat mengambil daftar model.",
+      });
+    } finally {
+      setFetchingModels(false);
+    }
+  }
+
+  async function handleTestImageApi() {
+    setImageApiTestResult(null);
+    setTestingImageApi(true);
+    try {
+      const res = await fetch("/api/autopost/test-image-api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: imageProvider,
+          endpointUrl: imageBaseUrl.trim() || null,
+          apiKey: imageApiKey.trim() || undefined,
+          model: imageModel.trim() || undefined,
+          ignoreSavedKey: clearImageApiKey,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as Partial<
+        ImageApiTestResult & { error?: string }
+      >;
+
+      setImageApiTestResult({
+        ok: Boolean(data.ok),
+        message:
+          data.message ||
+          data.error ||
+          (res.ok
+            ? "Koneksi API gambar valid."
+            : "Tes koneksi API gambar gagal."),
+        latencyMs: typeof data.latencyMs === "number" ? data.latencyMs : 0,
+        modelFound: Boolean(data.modelFound),
+      });
+    } catch {
+      setImageApiTestResult({
+        ok: false,
+        message: "Gagal menghubungi server saat melakukan tes koneksi.",
+        latencyMs: 0,
+        modelFound: false,
+      });
+    } finally {
+      setTestingImageApi(false);
+    }
+  }
+
+  function handleToggleCategory(id: string) {
+    setCategories((prev) =>
+      prev.map((cat) =>
+        cat.id === id ? { ...cat, enabled: !cat.enabled } : cat
+      )
+    );
+  }
+
+  function handleAddCustomCategory() {
+    const trimmed = customCategoryInput.trim();
+    if (!trimmed) return;
+
+    setCategories((prev) => {
+      if (prev.length >= 30) return prev;
+      const existingMatch = prev.find(
+        (cat) => cat.label.toLowerCase() === trimmed.toLowerCase()
+      );
+      if (existingMatch) {
+        return prev.map((cat) =>
+          cat.id === existingMatch.id ? { ...cat, enabled: true } : cat
+        );
+      }
+
+      const id = createCustomCategoryId(
+        trimmed,
+        prev.map((cat) => cat.id)
+      );
+      return [
+        ...prev,
+        {
+          id,
+          label: trimmed.slice(0, 60),
+          keywords: normalizeCategoryKeywords(trimmed, trimmed).slice(0, 200),
+          enabled: true,
+        },
+      ];
+    });
+    setCustomCategoryInput("");
+  }
+
+  function handleRemoveCustomCategory(id: string) {
+    if (isDefaultAutoPostCategoryId(id)) return;
+    setCategories((prev) => prev.filter((cat) => cat.id !== id));
+  }
+
   const isByok = imageProvider !== "pollinations";
+  const allFetchedModels = [...fetchedImageModels, ...fetchedOtherModels];
   const countdown = enabled ? formatCountdownLabel(nextRunAt, nowMs) : null;
+  const activeCategoriesCount = categories.filter((c) => c.enabled).length;
 
   if (loading) {
     return (
@@ -407,6 +651,161 @@ export default function AutoPostPage() {
           </p>
         </div>
 
+        {/* Scrape Categories */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="label-base mb-0">Kategori Scrape</span>
+            <span className="text-[11px] tabular-nums text-zinc-500">
+              {activeCategoriesCount > 0
+                ? `${activeCategoriesCount} aktif`
+                : "Topik umum"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {categories.map((cat) => {
+              const isCustom = !isDefaultAutoPostCategoryId(cat.id);
+
+              if (!isCustom) {
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    aria-pressed={cat.enabled}
+                    onClick={() => handleToggleCategory(cat.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      cat.enabled
+                        ? "border-zinc-950 bg-zinc-950 text-white"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                    }`}
+                  >
+                    {cat.enabled && (
+                      <Check
+                        className="h-3.5 w-3.5 shrink-0"
+                        strokeWidth={2.25}
+                      />
+                    )}
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              }
+
+              return (
+                <span
+                  key={cat.id}
+                  className={`inline-flex items-center rounded-full border text-xs font-medium transition-colors ${
+                    cat.enabled
+                      ? "border-zinc-950 bg-zinc-950 text-white"
+                      : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={cat.enabled}
+                    onClick={() => handleToggleCategory(cat.id)}
+                    className="inline-flex items-center gap-1.5 py-1.5 pl-3 pr-1.5"
+                  >
+                    {cat.enabled && (
+                      <Check
+                        className="h-3.5 w-3.5 shrink-0"
+                        strokeWidth={2.25}
+                      />
+                    )}
+                    <span>{cat.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCustomCategory(cat.id)}
+                    aria-label={`Hapus kategori ${cat.label}`}
+                    title="Hapus kategori kustom"
+                    className={`mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full transition-colors ${
+                      cat.enabled
+                        ? "text-zinc-300 hover:bg-white/15 hover:text-white"
+                        : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900"
+                    }`}
+                  >
+                    <X className="h-3 w-3" strokeWidth={2.25} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={customCategoryInput}
+              onChange={(e) => setCustomCategoryInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddCustomCategory();
+                }
+              }}
+              placeholder="Tambah kategori kustom (mis. Mancing, Kopi Senja)"
+              maxLength={60}
+              className="input-base flex-1 py-2 text-xs"
+            />
+            <button
+              type="button"
+              onClick={handleAddCustomCategory}
+              disabled={!customCategoryInput.trim() || categories.length >= 30}
+              className="btn-secondary shrink-0 px-3 py-2 text-xs font-medium"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>Tambah</span>
+            </button>
+          </div>
+
+          <p className="helper-text">
+            Jika semua kategori dimatikan, scrape otomatis mencari topik umum di
+            lokasi tersebut.
+          </p>
+        </div>
+
+        {/* Gaya Caption & Gaya Foto */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="autopost-caption-style" className="label-base">
+              Gaya Caption
+            </label>
+            <select
+              id="autopost-caption-style"
+              value={captionStyle}
+              onChange={(e) =>
+                setCaptionStyle(e.target.value as AutoPostCaptionStyle)
+              }
+              className="input-base text-xs sm:text-sm"
+            >
+              {AUTO_POST_CAPTION_STYLE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="autopost-image-style" className="label-base">
+              Gaya Foto
+            </label>
+            <select
+              id="autopost-image-style"
+              value={imageStyle}
+              onChange={(e) =>
+                setImageStyle(e.target.value as AutoPostImageStyle)
+              }
+              className="input-base text-xs sm:text-sm"
+            >
+              {AUTO_POST_IMAGE_STYLE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         {/* Optional Local Group URLs */}
         <div>
           <label htmlFor="autopost-groups" className="label-base">
@@ -538,12 +937,15 @@ export default function AutoPostPage() {
                 <select
                   id="autopost-byok-mode"
                   value={imageProvider}
-                  onChange={(e) =>
-                    setImageProvider(e.target.value as AutoPostImageProvider)
-                  }
+                  onChange={(e) => {
+                    setImageProvider(e.target.value as AutoPostImageProvider);
+                    resetByokDiagnostics();
+                  }}
                   className="input-base"
                 >
-                  <option value="openai">OpenAI Images (DALL-E 3)</option>
+                  <option value="openai">
+                    OpenAI Images (gpt-image-1 / DALL-E)
+                  </option>
                   <option value="custom">
                     Custom Endpoint (OpenAI-compatible / URL {"{prompt}"})
                   </option>
@@ -559,10 +961,24 @@ export default function AutoPostPage() {
                     id="autopost-image-baseurl"
                     type="url"
                     value={imageBaseUrl}
-                    onChange={(e) => setImageBaseUrl(e.target.value)}
-                    placeholder="https://api.example.com/v1 atau https://host/gen?p={prompt}"
+                    onChange={(e) => {
+                      setImageBaseUrl(e.target.value);
+                      resetByokDiagnostics();
+                    }}
+                    placeholder="https://api.inferway.ai/v1 atau https://host/gen?p={prompt}"
                     className="input-base font-mono text-xs"
                   />
+                  <p className="helper-text">
+                    Isi base URL seperti{" "}
+                    <span className="font-mono text-zinc-700">
+                      https://api.inferway.ai/v1
+                    </span>{" "}
+                    atau langsung{" "}
+                    <span className="font-mono text-zinc-700">
+                      .../images/generations
+                    </span>
+                    .
+                  </p>
                 </div>
               )}
 
@@ -580,6 +996,7 @@ export default function AutoPostPage() {
                       onClick={() => {
                         setClearImageApiKey(true);
                         setImageApiKey("");
+                        setImageApiTestResult(null);
                       }}
                       className="text-[11px] font-medium text-rose-600 hover:underline"
                     >
@@ -594,6 +1011,7 @@ export default function AutoPostPage() {
                   onChange={(e) => {
                     setImageApiKey(e.target.value);
                     if (clearImageApiKey) setClearImageApiKey(false);
+                    setImageApiTestResult(null);
                   }}
                   placeholder={
                     hasImageApiKey && !clearImageApiKey
@@ -604,6 +1022,203 @@ export default function AutoPostPage() {
                   autoComplete="off"
                 />
               </div>
+
+              {/* Model Generator Foto */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="autopost-image-model"
+                    className="text-xs font-medium text-zinc-700"
+                  >
+                    Model Generator Foto
+                  </label>
+                  {allFetchedModels.length > 0 && (
+                    <span className="text-[11px] tabular-nums text-zinc-500">
+                      {allFetchedModels.length} model siap dipilih
+                    </span>
+                  )}
+                </div>
+
+                <input
+                  id="autopost-image-model"
+                  type="text"
+                  list="autopost-image-model-options"
+                  value={imageModel}
+                  onChange={(e) => {
+                    setImageModel(e.target.value);
+                    setImageApiTestResult(null);
+                  }}
+                  placeholder="gpt-image-1"
+                  className="input-base font-mono text-xs"
+                  autoComplete="off"
+                />
+
+                {allFetchedModels.length > 0 && (
+                  <>
+                    <datalist id="autopost-image-model-options">
+                      {allFetchedModels.map((id) => (
+                        <option key={id} value={id} />
+                      ))}
+                    </datalist>
+
+                    <select
+                      aria-label="Pilih model dari hasil ambil daftar model"
+                      value={
+                        allFetchedModels.includes(imageModel) ? imageModel : ""
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setImageModel(e.target.value);
+                          setImageApiTestResult(null);
+                        }
+                      }}
+                      className="input-base font-mono text-xs"
+                    >
+                      <option value="">
+                        — Pilih dari {allFetchedModels.length} model hasil fetch —
+                      </option>
+                      {fetchedImageModels.length > 0 && (
+                        <optgroup
+                          label={`Model Gambar (${fetchedImageModels.length})`}
+                        >
+                          {fetchedImageModels.map((id) => (
+                            <option key={`img-${id}`} value={id}>
+                              {id}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {fetchedOtherModels.length > 0 && (
+                        <optgroup
+                          label={`Model Lainnya (${fetchedOtherModels.length})`}
+                        >
+                          {fetchedOtherModels.map((id) => (
+                            <option key={`other-${id}`} value={id}>
+                              {id}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </>
+                )}
+              </div>
+
+              {/* Compact action buttons: Ambil Model & Tes Koneksi */}
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleFetchImageModels()}
+                  disabled={fetchingModels || testingImageApi}
+                  className="btn-secondary px-3 py-2 text-xs font-medium"
+                >
+                  {fetchingModels ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Mengambil...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ListFilter className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Ambil Model</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleTestImageApi()}
+                  disabled={testingImageApi || fetchingModels}
+                  className="btn-secondary px-3 py-2 text-xs font-medium"
+                >
+                  {testingImageApi ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Menguji...</span>
+                    </>
+                  ) : (
+                    <>
+                      <PlugZap className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Tes Koneksi</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Fetch Models Status */}
+              {modelsFeedback && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-snug ${
+                    modelsFeedback.type === "ok"
+                      ? "border-zinc-200 bg-white text-zinc-700"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  {modelsFeedback.type === "ok" ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-700"
+                      strokeWidth={1.75}
+                    />
+                  ) : (
+                    <AlertCircle
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600"
+                      strokeWidth={1.75}
+                    />
+                  )}
+                  <span>{modelsFeedback.text}</span>
+                </div>
+              )}
+
+              {/* Connection Test Inline Result */}
+              {imageApiTestResult && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-snug ${
+                    imageApiTestResult.ok
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  {imageApiTestResult.ok ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600"
+                      strokeWidth={1.75}
+                    />
+                  ) : (
+                    <AlertCircle
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600"
+                      strokeWidth={1.75}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">
+                        {imageApiTestResult.ok
+                          ? "Koneksi Valid"
+                          : "Koneksi Gagal"}
+                      </span>
+                      {imageApiTestResult.latencyMs > 0 && (
+                        <span className="rounded-md bg-white/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-700">
+                          {imageApiTestResult.latencyMs} ms
+                        </span>
+                      )}
+                      {imageApiTestResult.ok && imageModel.trim() && (
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                            imageApiTestResult.modelFound
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {imageApiTestResult.modelFound
+                            ? "Model tersedia"
+                            : "Model tidak di /models"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="break-words">{imageApiTestResult.message}</p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

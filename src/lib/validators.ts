@@ -1,11 +1,14 @@
 import { z } from "zod";
 import {
   ACCOUNT_LANGUAGES,
+  AUTO_POST_CAPTION_STYLES,
   AUTO_POST_IMAGE_PROVIDERS,
+  AUTO_POST_IMAGE_STYLES,
   FALLBACK_ACTIONS,
   LLM_PROVIDERS,
   LOG_LEVELS,
 } from "@/db/schema";
+import { normalizeCategoryKeywords } from "@/lib/autopost-config";
 
 export const loginSchema = z.object({
   password: z.string().min(1, "Password wajib diisi."),
@@ -334,6 +337,36 @@ export const loginSessionActionSchema = z.preprocess((raw) => {
 
 export type LoginSessionActionInput = z.infer<typeof rawLoginActionUnion>;
 
+export const autoPostCategoryItemSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1, "ID kategori tidak boleh kosong.")
+      .max(64, "ID kategori maksimal 64 karakter."),
+    label: z
+      .string()
+      .trim()
+      .min(1, "Nama kategori wajib diisi.")
+      .max(60, "Nama kategori maksimal 60 karakter."),
+    keywords: z
+      .string()
+      .trim()
+      .max(200, "Kata kunci kategori maksimal 200 karakter.")
+      .optional()
+      .default(""),
+    enabled: z.boolean(),
+  })
+  .transform((item) => ({
+    id: item.id,
+    label: item.label,
+    keywords: normalizeCategoryKeywords(item.keywords, item.label).slice(
+      0,
+      200
+    ),
+    enabled: item.enabled,
+  }));
+
 export const autoPostSettingsUpdateSchema = z
   .object({
     autoPostEnabled: z.boolean(),
@@ -342,6 +375,22 @@ export const autoPostSettingsUpdateSchema = z
       .trim()
       .min(2, "Lokasi target minimal 2 karakter.")
       .max(160, "Lokasi target maksimal 160 karakter."),
+    autoPostCategories: z
+      .preprocess((val) => {
+        if (typeof val === "string") {
+          const trimmed = val.trim();
+          if (!trimmed) return undefined;
+          try {
+            return JSON.parse(trimmed);
+          } catch {
+            return val;
+          }
+        }
+        return val;
+      }, z.array(autoPostCategoryItemSchema).min(1, "Minimal 1 kategori tersedia.").max(30, "Maksimal 30 kategori scrape."))
+      .optional(),
+    autoPostCaptionStyle: z.enum(AUTO_POST_CAPTION_STYLES).optional(),
+    autoPostImageStyle: z.enum(AUTO_POST_IMAGE_STYLES).optional(),
     autoPostGroupUrls: z
       .string()
       .optional()
@@ -385,6 +434,13 @@ export const autoPostSettingsUpdateSchema = z
         },
         { message: "URL endpoint gambar kustom harus diawali http:// atau https://." }
       ),
+    autoPostImageModel: z
+      .string()
+      .trim()
+      .max(160, "Nama model generator foto maksimal 160 karakter.")
+      .optional()
+      .nullable()
+      .transform((val) => (val && val.length > 0 ? val : "gpt-image-1")),
   })
   .superRefine((data, ctx) => {
     if (data.autoPostCooldownMaxHours < data.autoPostCooldownMinHours) {
@@ -429,3 +485,34 @@ export const autoPostSettingsUpdateSchema = z
       }
     }
   });
+
+export const autoPostImageModelsRequestSchema = z.object({
+  provider: z.enum(AUTO_POST_IMAGE_PROVIDERS),
+  endpointUrl: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val ? val : null)),
+  apiKey: z.string().optional().nullable(),
+  ignoreSavedKey: z.boolean().optional().default(false),
+});
+
+export const autoPostTestImageApiRequestSchema = z.object({
+  provider: z.enum(AUTO_POST_IMAGE_PROVIDERS),
+  endpointUrl: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val ? val : null)),
+  apiKey: z.string().optional().nullable(),
+  model: z
+    .string()
+    .trim()
+    .max(160, "Nama model maksimal 160 karakter.")
+    .optional()
+    .nullable()
+    .transform((val) => (val ? val : null)),
+  ignoreSavedKey: z.boolean().optional().default(false),
+});
