@@ -8,10 +8,24 @@ import {
   autoPostHistory,
   settings,
   type AccountLanguage,
+  type AutoPostCaptionStyle,
+  type AutoPostCategory,
   type AutoPostImageProvider,
+  type AutoPostImageStyle,
   type SettingsRow,
 } from "@/db/schema";
+import {
+  AUTO_POST_IMAGE_STYLE_DIRECTIVES,
+  normalizeAutoPostCaptionStyle,
+  normalizeAutoPostImageStyle,
+  parseAutoPostCategories,
+} from "@/lib/autopost-config";
 import { decryptSecret } from "@/lib/crypto";
+import {
+  DEFAULT_AUTO_POST_IMAGE_MODEL,
+  isPromptTemplateUrl,
+  normalizeImageApiUrls,
+} from "@/lib/image-api";
 import { generateStructuredLlmText } from "@/lib/llm";
 import {
   captureWorkerScreenshot,
@@ -51,9 +65,178 @@ export interface AutoPostWaveResult {
 
 const autoPostLlmPayloadSchema = z.object({
   topic: z.string().trim().min(3).max(200),
-  caption: z.string().trim().min(10).max(1200),
+  caption: z.string().trim().min(8).max(1200),
   imagePrompt: z.string().trim().min(10).max(900),
 });
+
+export interface AutoPostSearchQueryItem {
+  sourceLabel: string;
+  categoryLabel: string | null;
+  keyword: string | null;
+  query: string;
+}
+
+export interface AutoPostScrapePlan {
+  selectedCategories: AutoPostCategory[];
+  fbSearchQueries: AutoPostSearchQueryItem[];
+  rssQueries: AutoPostSearchQueryItem[];
+}
+
+const INDONESIAN_KEY_PHRASES: ReadonlyArray<[string, string]> = [
+  ["pasar", "malam"],
+  ["organ", "tunggal"],
+  ["info", "warga"],
+  ["warung", "makan"],
+  ["tempat", "santai"],
+  ["jualan", "murah"],
+  ["promo", "lokal"],
+];
+
+/**
+ * Extracts clean search keyword terms from a category, keeping natural 2-word Indonesian phrases intact.
+ */
+export function extractCategoryKeywordTerms(
+  category: Pick<AutoPostCategory, "label" | "keywords">
+): string[] {
+  const raw = (category.keywords || category.label || "").trim();
+  if (!raw) return [];
+
+  if (raw.includes(",")) {
+    const parts = raw
+      .split(",")
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 2);
+    if (parts.length > 0) {
+      return Array.from(new Set(parts));
+    }
+  }
+
+  const tokens = raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+
+  if (tokens.length === 0) return [];
+  if (tokens.length <= 2) {
+    return [tokens.join(" ")];
+  }
+
+  const terms: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const current = tokens[i];
+    const next = tokens[i + 1];
+    const matchedPhrase =
+      next !== undefined &&
+      INDONESIAN_KEY_PHRASES.some(([a, b]) => a === current && b === next);
+
+    if (matchedPhrase && next) {
+      terms.push(`${current} ${next}`);
+      i += 1;
+    } else {
+      terms.push(current);
+    }
+  }
+
+  return Array.from(new Set(terms));
+}
+
+/**
+ * Picks 1-2 enabled categories randomly for a single Auto-Post wave.
+ */
+export function pickActiveCategoriesForWave(
+  categories: ReadonlyArray<AutoPostCategory>,
+  rng: () => number = Math.random
+): AutoPostCategory[] {
+  const enabled = categories.filter((c) => c.enabled);
+  if (enabled.length === 0) return [];
+  if (enabled.length === 1) return [enabled[0]];
+
+  const shuffled = [...enabled];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(rng() * (i + 1)));
+    const tmp = shuffled[i];
+    shuffled[i] = shuffled[j];
+    shuffled[j] = tmp;
+  }
+
+  const count = rng() < 0.5 ? 1 : 2;
+  return shuffled.slice(0, count);
+}
+
+/**
+ * Builds Facebook Search (<lokasi> <keyword>) and Google News RSS queries from active categories.
+ */
+export function buildAutoPostScrapePlan(
+  location: string,
+  categories: ReadonlyArray<AutoPostCategory>,
+  rng: () => number = Math.random
+): AutoPostScrapePlan {
+  const cleanLocation = location.trim();
+  const selectedCategories = pickActiveCategoriesForWave(categories, rng);
+
+  if (selectedCategories.length === 0) {
+    return {
+      selectedCategories: [],
+      fbSearchQueries: [
+        {
+          sourceLabel: "FB Pencarian",
+          categoryLabel: null,
+          keyword: null,
+          query: cleanLocation,
+        },
+      ],
+      rssQueries: [
+        {
+          sourceLabel: "Google News RSS",
+          categoryLabel: null,
+          keyword: null,
+          query: cleanLocation,
+        },
+      ],
+    };
+  }
+
+  const fbSearchQueries: AutoPostSearchQueryItem[] = [];
+  const rssQueries: AutoPostSearchQueryItem[] = [];
+
+  for (const cat of selectedCategories) {
+    const terms = extractCategoryKeywordTerms(cat);
+    const pickedKeyword =
+      terms.length > 0
+        ? terms[Math.min(terms.length - 1, Math.floor(rng() * terms.length))]
+        : cat.label.trim().toLowerCase();
+
+    const fbQuery = `${cleanLocation} ${pickedKeyword}`.trim();
+    fbSearchQueries.push({
+      sourceLabel: `FB Pencarian · ${cat.label}`,
+      categoryLabel: cat.label,
+      keyword: pickedKeyword,
+      query: fbQuery,
+    });
+
+    const rssTerms = terms.slice(0, 5);
+    const rssQuery =
+      rssTerms.length > 1
+        ? `${cleanLocation} (${rssTerms
+            .map((t) => (t.includes(" ") ? `"${t}"` : t))
+            .join(" OR ")})`
+        : fbQuery;
+
+    rssQueries.push({
+      sourceLabel: `Google News RSS · ${cat.label}`,
+      categoryLabel: cat.label,
+      keyword: pickedKeyword,
+      query: rssQuery,
+    });
+  }
+
+  return {
+    selectedCategories,
+    fbSearchQueries,
+    rssQueries,
+  };
+}
 
 function decodeXmlEntities(raw: string): string {
   return raw
@@ -183,13 +366,15 @@ export function parseAutoPostLlmJson(rawText: string): AutoPostLlmPayload {
     );
   }
 
-  // Clean wrapping quotes and strip excessive hashtags from caption
+  // Clean wrapping quotes, strip all hashtags, and tone down repeated exclamation marks
   let caption = validated.data.caption
     .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
-    .replace(/(?:\s*#[a-zA-Z0-9_]+){2,}$/g, "")
+    .replace(/\s*#[\p{L}\p{N}_]+/gu, "")
+    .replace(/!{2,}/g, "!")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 
-  if (caption.length < 10) {
+  if (caption.length < 8) {
     caption = validated.data.caption.trim();
   }
 
@@ -253,10 +438,11 @@ export function computeAutoPostNextRunAtMs(
 }
 
 async function fetchGoogleNewsCandidates(
-  location: string,
-  limit = 10
+  query: string,
+  limit = 10,
+  sourceLabel = "Google News RSS"
 ): Promise<ScrapedFacebookCandidate[]> {
-  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(location)}&hl=id&gl=ID&ceid=ID:id`;
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=id&gl=ID&ceid=ID:id`;
   const response = await fetch(rssUrl, {
     method: "GET",
     headers: {
@@ -272,7 +458,10 @@ async function fetchGoogleNewsCandidates(
   }
 
   const xml = await response.text();
-  return parseGoogleNewsRssItems(xml, limit);
+  return parseGoogleNewsRssItems(xml, limit).map((item) => ({
+    ...item,
+    source: sourceLabel,
+  }));
 }
 
 async function downloadImageFromUrl(
@@ -310,16 +499,21 @@ async function generateImageViaOpenAiCompatible(params: {
     headers.Authorization = `Bearer ${params.apiKey}`;
   }
 
+  const requestPayload: Record<string, unknown> = {
+    model: params.model,
+    prompt: params.imagePrompt,
+    n: 1,
+    size: "1024x1024",
+  };
+  // OpenAI gpt-image-* models return b64_json by default and reject `response_format`
+  if (!params.model.toLowerCase().startsWith("gpt-image")) {
+    requestPayload.response_format = "b64_json";
+  }
+
   const response = await fetch(params.endpoint, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      model: params.model,
-      prompt: params.imagePrompt,
-      n: 1,
-      size: "1024x1024",
-      response_format: "b64_json",
-    }),
+    body: JSON.stringify(requestPayload),
     signal: AbortSignal.timeout(65_000),
   });
 
@@ -350,10 +544,13 @@ async function generateAndSaveAutoPostImage(params: {
   provider: AutoPostImageProvider;
   encryptedApiKey: string | null;
   customBaseUrl: string | null;
+  imageModel: string | null | undefined;
 }): Promise<{ filename: string; fullPath: string; bytes: number }> {
   const decryptedKey = params.encryptedApiKey
     ? decryptSecret(params.encryptedApiKey)
     : null;
+  const selectedModel =
+    params.imageModel?.trim() || DEFAULT_AUTO_POST_IMAGE_MODEL;
 
   let buffer: Buffer;
 
@@ -361,11 +558,12 @@ async function generateAndSaveAutoPostImage(params: {
     if (!decryptedKey) {
       throw new Error("API Key OpenAI untuk generator foto belum diisi.");
     }
+    const { generationsUrl } = normalizeImageApiUrls("openai");
     buffer = await generateImageViaOpenAiCompatible({
-      endpoint: "https://api.openai.com/v1/images/generations",
+      endpoint: generationsUrl,
       apiKey: decryptedKey,
       imagePrompt: params.imagePrompt,
-      model: "dall-e-3",
+      model: selectedModel,
     });
   } else if (params.provider === "custom") {
     const baseUrl = params.customBaseUrl?.trim();
@@ -373,7 +571,7 @@ async function generateAndSaveAutoPostImage(params: {
       throw new Error("Endpoint URL gambar kustom (BYOK) belum diisi.");
     }
 
-    if (baseUrl.includes("{prompt}")) {
+    if (isPromptTemplateUrl(baseUrl)) {
       const targetUrl = baseUrl.replace(
         /\{prompt\}/g,
         encodeURIComponent(params.imagePrompt)
@@ -384,15 +582,12 @@ async function generateAndSaveAutoPostImage(params: {
       }
       buffer = await downloadImageFromUrl(targetUrl, headers, 65_000);
     } else {
-      const normalized = baseUrl.replace(/\/+$/, "");
-      const endpoint = normalized.endsWith("/images/generations")
-        ? normalized
-        : `${normalized}/images/generations`;
+      const { generationsUrl } = normalizeImageApiUrls("custom", baseUrl);
       buffer = await generateImageViaOpenAiCompatible({
-        endpoint,
+        endpoint: generationsUrl,
         apiKey: decryptedKey,
         imagePrompt: params.imagePrompt,
-        model: "dall-e-3",
+        model: selectedModel,
       });
     }
   } else {
@@ -513,10 +708,29 @@ function setAutoPostNextRunAtInDb(
     .run();
 }
 
-function buildAutoPostSystemPrompt(): string {
+const CAPTION_STYLE_INSTRUCTIONS: Record<AutoPostCaptionStyle, string> = {
+  santai_warga:
+    "GAYA CAPTION (Obrolan Warga Santai): Cerita atau komentar ringan yang natural tentang suasana lokal yang lagi ramai atau kerasa hari ini, seperti warga biasa berbagi kabar santai di beranda sendiri.",
+  celetukan_singkat:
+    "GAYA CAPTION (Celetukan Singkat): Tulis status pendek 1 kalimat spontan seperti orang nyeletuk biasa dari HP, singkat, ringan, dan langsung ke inti.",
+  nanya_rekomendasi:
+    "GAYA CAPTION (Nanya Rekomendasi): Bertanya santai ke teman atau warga sekitar, misalnya menanyakan jam buka, lokasi yang paling enak, harga, atau kondisi tempat tersebut saat ini.",
+};
+
+export function buildAutoPostSystemPrompt(params: {
+  captionStyle: AutoPostCaptionStyle;
+  imageStyle: AutoPostImageStyle;
+}): string {
+  const captionStyleDirective =
+    CAPTION_STYLE_INSTRUCTIONS[params.captionStyle] ??
+    CAPTION_STYLE_INSTRUCTIONS.santai_warga;
+  const imageStyleDirective =
+    AUTO_POST_IMAGE_STYLE_DIRECTIVES[params.imageStyle] ??
+    AUTO_POST_IMAGE_STYLE_DIRECTIVES.hp_candid;
+
   return [
-    "Kamu adalah kurator konten lokal & penulis status Facebook untuk warga daerah Indonesia.",
-    "Tugasmu: dari daftar kandidat info/postingan lokal terbaru, pilih SATU (1) topik yang paling ramai, relevan bagi warga lokal, segar, dan AMAN.",
+    "Kamu adalah warga lokal Indonesia biasa yang sedang menulis status santai di Facebook lewat HP.",
+    "Tugasmu: dari daftar kandidat info/postingan lokal terbaru, pilih SATU (1) topik yang paling relevan, segar, nyambung dengan kategori fokus (jika ada), dan AMAN.",
     "ATURAN KEAMANAN KETAT — TOLAK KERAS topik yang berkaitan dengan:",
     "- berita duka, meninggal dunia, kecelakaan fatal/korban jiwa, bunuh diri, atau kekerasan berat;",
     "- SARA, ujaran kebencian, atau penghinaan kelompok;",
@@ -524,20 +738,25 @@ function buildAutoPostSystemPrompt(): string {
     "- politik provokatif, kampanye partisan, atau konflik sensitif.",
     "ATURAN ANTI-DUPLIKASI:",
     "- JANGAN pilih topik yang sama atau terlalu mirip dengan daftar topik yang sudah pernah diposting dalam 7 hari terakhir.",
-    "ATURAN PENULISAN CAPTION:",
-    "- Bahasa Indonesia santai khas warga lokal yang hangat, akrab, dan natural (bukan bahasa formal berita, bukan gaya kaku AI).",
-    "- Panjang 1 sampai 3 kalimat singkat yang secara alami memancing warga sekitar ikut berkomentar atau berbagi pengalaman.",
-    "- Tanpa hashtag berlebihan (lebih baik tanpa hashtag sama sekali) dan tanpa tanda kutip pembuka/penutup.",
-    "ATURAN IMAGE PROMPT:",
-    "- Tulis dalam Bahasa Inggris, deskripsi visual bergaya foto candid suasana lokal Indonesia atau ilustrasi editorial realistis yang sangat cocok dengan topik.",
-    "- Sertakan pencahayaan alami dan detail lingkungan Indonesia, serta tegaskan tanpa teks, tanpa huruf, tanpa watermark (no text, no words, no watermark).",
+    "ATURAN PENULISAN CAPTION (100% NATURAL MANUSIA DI HP — ANTI-AI & ANTI-COPYWRITER):",
+    "- Panjang WAJIB 1–2 kalimat pendek saja (sekitar 8–28 kata), pakai bahasa Indonesia sehari-hari yang luwes, wajar, dan tidak baku.",
+    '- DILARANG KERAS memakai kalimat gaya admin medsos / copywriter / AI seperti: "Halo warga...", "Musim X nih, Lur...", "Hayo ngaku, kalian tim...", "Siapa yang udah nyobain...", "Yuk merapat...", "Wajib coba...", atau sapaan klise sejenisnya.',
+    "- DILARANG KERAS memakai tanda seru berlebihan (lebih baik tanpa tanda seru, maksimal 1 jika sangat wajar), DILARANG emoji bertumpuk (tanpa emoji atau maksimal 1 emoji biasa), DILARANG hashtag (#) sama sekali, dan tanpa tanda kutip pembuka/penutup.",
+    `- ${captionStyleDirective}`,
+    "ATURAN IMAGE PROMPT (WAJIB SUASANA INDONESIA ASLI, BUKAN BARAT/EROPA):",
+    "- Tulis dalam Bahasa Inggris yang sangat spesifik menggambarkan suasana Indonesia sehari-hari yang cocok dengan topik (misalnya warung/gerobak lokal, jalanan desa/kecamatan Indonesia, motor bebek/matic, piring sederhana, pencahayaan tropis alami — JANGAN suasana Barat/Eropa/kafe mewah luar negeri).",
+    `- WAJIB menerapkan karakter gaya foto terpilih ini: "${imageStyleDirective}".`,
+    "- DILARANG ada teks, huruf, spanduk bertulisan terbaca, logo, atau watermark di gambar (selalu tegaskan: no text, no words, no watermark).",
     'FORMAT OUTPUT WAJIB: kembalikan HANYA JSON murni valid tanpa markdown fence dan tanpa teks tambahan:',
-    '{"topic":"Ringkasan topik singkat (maks 10 kata)","caption":"Caption natural 1-3 kalimat","imagePrompt":"Detailed realistic English visual prompt without any text"}',
+    '{"topic":"Ringkasan topik singkat (maks 10 kata)","caption":"Status natural 1-2 kalimat pendek (8-28 kata) tanpa hashtag","imagePrompt":"Detailed English visual prompt depicting authentic everyday Indonesia matching the selected photo style, no text, no watermark"}',
   ].join("\n");
 }
 
-function buildAutoPostUserPrompt(params: {
+export function buildAutoPostUserPrompt(params: {
   location: string;
+  selectedCategories: ReadonlyArray<AutoPostCategory>;
+  captionStyle: AutoPostCaptionStyle;
+  imageStyle: AutoPostImageStyle;
   recentTopics: string[];
   candidates: ScrapedFacebookCandidate[];
 }): string {
@@ -553,8 +772,15 @@ function buildAutoPostUserPrompt(params: {
     })
     .join("\n");
 
+  const categoryFocus =
+    params.selectedCategories.length > 0
+      ? params.selectedCategories.map((c) => c.label).join(", ")
+      : "Topik umum lokal (semua kategori nonaktif)";
+
   return [
     `Lokasi Target: ${params.location}`,
+    `Kategori Fokus Gelombang Ini: ${categoryFocus}`,
+    `Gaya Caption: ${params.captionStyle} | Gaya Foto: ${params.imageStyle}`,
     "",
     "Topik yang SUDAH diposting 7 hari terakhir (WAJIB HINDARI):",
     recentBlock,
@@ -562,7 +788,7 @@ function buildAutoPostUserPrompt(params: {
     "Kandidat informasi & postingan terbaru:",
     candidateBlock,
     "",
-    "Pilih 1 topik lokal paling menarik & aman, lalu kembalikan JSON murni sesuai format.",
+    "Pilih 1 topik lokal paling relevan & aman, lalu kembalikan JSON murni sesuai format.",
   ].join("\n");
 }
 
@@ -580,6 +806,14 @@ export async function runAutoPostWave(params: {
 }): Promise<AutoPostWaveResult> {
   const { page, appSettings, language, triggerSource, onCheckpoint } = params;
   const location = appSettings.autoPostLocation.trim() || "Pusakanagara, Subang";
+  const allCategories = parseAutoPostCategories(appSettings.autoPostCategories);
+  const captionStyle = normalizeAutoPostCaptionStyle(
+    appSettings.autoPostCaptionStyle
+  );
+  const imageStyle = normalizeAutoPostImageStyle(
+    appSettings.autoPostImageStyle
+  );
+  const scrapePlan = buildAutoPostScrapePlan(location, allCategories);
 
   let generatedTopic = "(Belum terpilih)";
   let generatedCaption = "";
@@ -587,9 +821,20 @@ export async function runAutoPostWave(params: {
   let savedImageFilename: string | null = null;
 
   try {
+    const categorySummary =
+      scrapePlan.selectedCategories.length > 0
+        ? scrapePlan.fbSearchQueries
+            .map((q) =>
+              q.categoryLabel
+                ? `${q.categoryLabel}${q.keyword ? ` (${q.keyword})` : ""}`
+                : q.query
+            )
+            .join(", ")
+        : "Topik umum (tanpa filter kategori)";
+
     appendActivityLog({
       level: "INFO",
-      message: `Auto-Post: Memulai gelombang konten lokal untuk "${location}" (${triggerSource}).`,
+      message: `Auto-Post: Memulai gelombang konten lokal untuk "${location}" (${triggerSource}) | Kategori: ${categorySummary} | Gaya: ${captionStyle}/${imageStyle}.`,
     });
 
     // 2a. Scrape local data: Facebook Search + Optional Local Groups + Google News RSS
@@ -606,47 +851,62 @@ export async function runAutoPostWave(params: {
       }
     };
 
-    // Start Google News RSS fetch concurrently while scraping FB search
-    const rssPromise = fetchGoogleNewsCandidates(location, 10).catch((err) => {
-      appendActivityLog({
-        level: "WARN",
-        message: `Auto-Post: Google News RSS gagal diambil (${err instanceof Error ? err.message : String(err)}), lanjut dengan hasil Facebook.`,
-      });
-      return [] as ScrapedFacebookCandidate[];
-    });
+    // Start Google News RSS fetches concurrently while scraping FB search
+    const rssLimitPerQuery =
+      scrapePlan.rssQueries.length > 1 ? 6 : 10;
+    const rssPromise = Promise.all(
+      scrapePlan.rssQueries.map((rssItem) =>
+        fetchGoogleNewsCandidates(
+          rssItem.query,
+          rssLimitPerQuery,
+          rssItem.sourceLabel
+        ).catch((err) => {
+          appendActivityLog({
+            level: "WARN",
+            message: `Auto-Post: Google News RSS (${rssItem.query}) gagal diambil (${err instanceof Error ? err.message : String(err)}), lanjut dengan sumber lain.`,
+          });
+          return [] as ScrapedFacebookCandidate[];
+        })
+      )
+    ).then((batches) => batches.flat());
 
-    // Scrape Facebook Search Posts
-    const fbSearchUrl = `https://www.facebook.com/search/posts?q=${encodeURIComponent(location)}`;
-    try {
-      const searchRes = await scrapeFacebookSearchOrGroupPosts(
-        page,
-        fbSearchUrl,
-        "FB Pencarian",
-        8
-      );
-      if (searchRes.checkpointDetected) {
-        await onCheckpoint(
+    // Scrape Facebook Search Posts for each planned query (<lokasi> <keyword> or <lokasi>)
+    const fbLimitPerQuery =
+      scrapePlan.fbSearchQueries.length > 1 ? 5 : 8;
+    for (const fbItem of scrapePlan.fbSearchQueries) {
+      if (candidates.length >= TARGET_CANDIDATE_COUNT) break;
+      const fbSearchUrl = `https://www.facebook.com/search/posts?q=${encodeURIComponent(fbItem.query)}`;
+      try {
+        const searchRes = await scrapeFacebookSearchOrGroupPosts(
           page,
-          searchRes.checkpointReason ||
-            "Checkpoint terdeteksi saat scraping pencarian Facebook."
+          fbSearchUrl,
+          fbItem.sourceLabel,
+          fbLimitPerQuery
         );
-        return {
-          ok: false,
-          checkpointDetected: true,
-          status: "FAILED",
-          topic: "(Checkpoint)",
-          imageFilename: null,
-          errorMessage: searchRes.checkpointReason || "Checkpoint terdeteksi.",
-          nextRunAtMs: null,
-          cooldownMinutes: null,
-        };
+        if (searchRes.checkpointDetected) {
+          await onCheckpoint(
+            page,
+            searchRes.checkpointReason ||
+              "Checkpoint terdeteksi saat scraping pencarian Facebook."
+          );
+          return {
+            ok: false,
+            checkpointDetected: true,
+            status: "FAILED",
+            topic: "(Checkpoint)",
+            imageFilename: null,
+            errorMessage: searchRes.checkpointReason || "Checkpoint terdeteksi.",
+            nextRunAtMs: null,
+            cooldownMinutes: null,
+          };
+        }
+        addCandidates(searchRes.candidates);
+      } catch (err) {
+        appendActivityLog({
+          level: "WARN",
+          message: `Auto-Post: Scraping FB Search "${fbItem.query}" menemui kendala (${err instanceof Error ? err.message : String(err)}).`,
+        });
       }
-      addCandidates(searchRes.candidates);
-    } catch (err) {
-      appendActivityLog({
-        level: "WARN",
-        message: `Auto-Post: Scraping FB Search menemui kendala (${err instanceof Error ? err.message : String(err)}).`,
-      });
     }
 
     // Scrape optional local Facebook groups
@@ -690,6 +950,20 @@ export async function runAutoPostWave(params: {
     const rssItems = await rssPromise;
     addCandidates(rssItems);
 
+    // If category-filtered queries yielded 0 candidates total, fallback once to general location RSS
+    if (candidates.length === 0 && scrapePlan.selectedCategories.length > 0) {
+      appendActivityLog({
+        level: "WARN",
+        message: `Auto-Post: Pencarian kategori (${categorySummary}) tidak menemukan kandidat di "${location}". Fallback ke pencarian lokasi umum.`,
+      });
+      const fallbackRss = await fetchGoogleNewsCandidates(
+        location,
+        10,
+        "Google News RSS (Umum)"
+      ).catch(() => [] as ScrapedFacebookCandidate[]);
+      addCandidates(fallbackRss);
+    }
+
     if (candidates.length === 0) {
       throw new Error(
         `Tidak ada kandidat teks/berita lokal yang berhasil dikumpulkan untuk "${location}" (FB Search, Grup, maupun Google News RSS kosong).`
@@ -704,9 +978,12 @@ export async function runAutoPostWave(params: {
     // 2b. Anti-duplicate 7 days + LLM curation & JSON generation
     const recentTopics = getRecentPostedTopics(HISTORY_DEDUPE_DAYS);
     const llmResponse = await generateStructuredLlmText({
-      systemPrompt: buildAutoPostSystemPrompt(),
+      systemPrompt: buildAutoPostSystemPrompt({ captionStyle, imageStyle }),
       userPrompt: buildAutoPostUserPrompt({
         location,
+        selectedCategories: scrapePlan.selectedCategories,
+        captionStyle,
+        imageStyle,
         recentTopics,
         candidates: candidates.slice(0, TARGET_CANDIDATE_COUNT),
       }),
@@ -738,6 +1015,7 @@ export async function runAutoPostWave(params: {
       provider: appSettings.autoPostImageProvider,
       encryptedApiKey: appSettings.autoPostImageApiKey,
       customBaseUrl: appSettings.autoPostImageBaseUrl,
+      imageModel: appSettings.autoPostImageModel,
     });
     savedImageFilename = imageResult.filename;
 
