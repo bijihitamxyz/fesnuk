@@ -3,18 +3,20 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
   ArrowUpRight,
-  Clock,
+  ChevronRight,
   ExternalLink,
+  Globe,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
   PenSquare,
   Play,
   RefreshCw,
+  ShieldCheck,
   SkipForward,
+  Sparkles,
   Square,
   Terminal,
   ThumbsUp,
@@ -123,38 +125,44 @@ function formatFullDateTime(iso: string): string {
   }
 }
 
-function formatNextWaveEstimate(
+function formatWaveCountdown(
   nextRunAt: string | null,
-  serverTimeIso: string
-): string | null {
-  if (!nextRunAt) return null;
+  referenceMs: number
+): { primary: string; targetClock: string | null } {
+  if (!nextRunAt) {
+    return { primary: "Menyiapkan...", targetClock: null };
+  }
   const targetMs = Date.parse(nextRunAt);
-  if (Number.isNaN(targetMs)) return null;
+  if (Number.isNaN(targetMs)) {
+    return { primary: "Menyiapkan...", targetClock: null };
+  }
 
-  const nowMs = Date.parse(serverTimeIso);
-  const referenceMs = Number.isNaN(nowMs) ? Date.now() : nowMs;
-  const diffMs = targetMs - referenceMs;
-
-  const timeLabel = new Date(targetMs).toLocaleTimeString("id-ID", {
+  const targetClock = new Date(targetMs).toLocaleTimeString("id-ID", {
     hour: "2-digit",
     minute: "2-digit",
   });
+  const diffSec = Math.floor((targetMs - referenceMs) / 1000);
 
-  if (diffMs <= 0) {
-    return `${timeLabel} (segera mulai)`;
+  if (diffSec <= 0) {
+    return { primary: "00:00", targetClock: `${targetClock} · segera mulai` };
   }
 
-  const remainingMin = Math.max(1, Math.ceil(diffMs / 60_000));
-  return `${timeLabel} (±${remainingMin} mnt)`;
+  const hours = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  const primary =
+    hours > 0 ? `${pad(hours)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+
+  return { primary, targetClock: `Pukul ${targetClock}` };
 }
 
 function formatAutoPostCountdown(
   nextRunAtMs: number | null,
-  serverTimeIso: string
+  referenceMs: number
 ): string | null {
   if (!nextRunAtMs || !Number.isFinite(nextRunAtMs)) return null;
-  const nowMs = Date.parse(serverTimeIso);
-  const referenceMs = Number.isNaN(nowMs) ? Date.now() : nowMs;
   const diffMs = nextRunAtMs - referenceMs;
 
   const timeLabel = new Date(nextRunAtMs).toLocaleTimeString("id-ID", {
@@ -163,7 +171,7 @@ function formatAutoPostCountdown(
   });
 
   if (diffMs <= 0) {
-    return `${timeLabel} (segera mulai)`;
+    return `${timeLabel} · segera`;
   }
 
   const totalMin = Math.max(1, Math.ceil(diffMs / 60_000));
@@ -196,6 +204,8 @@ export default function DashboardPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState<LogFeedFilter>("all");
   const [modalLog, setModalLog] = useState<ActivityLogRow | null>(null);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const fetchDashboard = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
@@ -204,6 +214,10 @@ export default function DashboardPage() {
       if (!res.ok) return;
       const json = (await res.json()) as DashboardPayload;
       setData(json);
+      const parsedServerMs = Date.parse(json.serverTimeIso);
+      if (!Number.isNaN(parsedServerMs)) {
+        setClockOffsetMs(parsedServerMs - Date.now());
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -215,7 +229,13 @@ export default function DashboardPage() {
     const timer = setInterval(() => {
       void fetchDashboard(true);
     }, 10_000);
-    return () => clearInterval(timer);
+    const ticker = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(ticker);
+    };
   }, [fetchDashboard]);
 
   async function handleWorkerToggle(action: "start" | "stop") {
@@ -264,13 +284,13 @@ export default function DashboardPage() {
 
   if (loading && !data) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-5">
         <div className="flex items-center justify-between">
-          <div className="h-9 w-40 animate-pulse rounded-xl bg-zinc-200" />
-          <div className="h-9 w-9 animate-pulse rounded-xl bg-zinc-200" />
+          <div className="h-9 w-36 animate-pulse rounded-xl bg-zinc-200/80" />
+          <div className="h-9 w-9 animate-pulse rounded-xl bg-zinc-200/80" />
         </div>
         <div className="h-52 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
           {[1, 2, 3].map((i) => (
             <div
               key={i}
@@ -278,10 +298,12 @@ export default function DashboardPage() {
             />
           ))}
         </div>
-        <div className="h-64 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
+        <div className="h-44 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
       </div>
     );
   }
+
+  const syncedNowMs = nowMs + clockOffsetMs;
 
   const effectiveStatus: AccountStatus = data
     ? !data.worker.isEnabled && data.account.status !== "CHECKPOINT"
@@ -289,14 +311,14 @@ export default function DashboardPage() {
       : data.account.status
     : "STOPPED";
 
-  const nextWaveEstimate =
+  const waveCountdown =
     data && effectiveStatus === "IDLE" && data.worker.isEnabled
-      ? formatNextWaveEstimate(data.worker.nextRunAt, data.serverTimeIso)
+      ? formatWaveCountdown(data.worker.nextRunAt, syncedNowMs)
       : null;
 
   const autoPostCountdown =
     data && data.autoPost.enabled
-      ? formatAutoPostCountdown(data.autoPost.nextRunAt, data.serverTimeIso)
+      ? formatAutoPostCountdown(data.autoPost.nextRunAt, syncedNowMs)
       : null;
 
   const llmReady = Boolean(
@@ -305,18 +327,20 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="space-y-4">
-      {/* Compact Header */}
+    <div className="space-y-5">
+      {/* Compact Monochrome Header */}
       <header className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-white md:hidden">
-            <Terminal className="h-4 w-4" strokeWidth={1.75} />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0a0a0a] text-white md:hidden">
+            <Terminal className="h-4 w-4" strokeWidth={1.65} />
           </div>
-          <div>
-            <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">
-              FESNUK Kit
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">
+              Beranda
             </h1>
-            <p className="text-xs text-zinc-500">Automation Console</p>
+            <p className="truncate text-xs text-zinc-500">
+              {data?.account.name || "FESNUK Kit Console"}
+            </p>
           </div>
         </div>
 
@@ -326,37 +350,37 @@ export default function DashboardPage() {
           disabled={refreshing}
           aria-label="Muat ulang status"
           title="Muat ulang"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-50"
+          className="btn-icon"
         >
           <RefreshCw
             className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
-            strokeWidth={1.75}
+            strokeWidth={1.65}
           />
         </button>
       </header>
 
       {/* Error & Checkpoint Alerts */}
       {actionError && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 sm:text-sm">
+        <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200/80 bg-rose-50/70 px-4 py-3 text-xs text-rose-800 sm:text-sm">
           <AlertTriangle
             className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-            strokeWidth={1.75}
+            strokeWidth={1.65}
           />
           <span>{actionError}</span>
         </div>
       )}
 
       {data?.account.status === "CHECKPOINT" && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4">
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-200/80 bg-rose-50/70 p-4">
           <AlertTriangle
             className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-            strokeWidth={2}
+            strokeWidth={1.75}
           />
           <div className="min-w-0 space-y-1 text-xs sm:text-sm">
             <div className="font-semibold text-rose-900">
               Checkpoint / Sesi Logout Terdeteksi
             </div>
-            <p className="leading-snug text-rose-800">
+            <p className="leading-relaxed text-rose-800">
               {data.account.lastError ||
                 "Worker dihentikan otomatis tanpa retry. Cek screenshot lalu perbarui sesi di tab Akun."}
             </p>
@@ -365,197 +389,104 @@ export default function DashboardPage() {
               className="inline-flex items-center gap-1 pt-0.5 text-xs font-semibold text-rose-900 underline underline-offset-2"
             >
               <span>Buka Pengaturan Akun</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} />
             </Link>
           </div>
         </div>
       )}
 
-      {/* Hero Status & Control Card */}
+      {/* Main Worker Status Card (Flat, Hairline Dividers, Clear Countdown) */}
       {data && (
-        <section className="card-surface space-y-4 p-4 sm:p-5">
-          {/* Top Row: Status Badge + Wave Summary & Next Run */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <WorkerStatusBadge status={effectiveStatus} />
-                <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
-                  FB {data.account.fbLanguage.toUpperCase()}
-                </span>
-              </div>
-              <span className="truncate text-xs font-medium text-zinc-500">
-                {data.account.name}
+        <section className="card-surface overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-4 py-3.5 sm:px-5">
+            <div className="flex items-center gap-2">
+              <WorkerStatusBadge status={effectiveStatus} />
+              <span className="font-mono text-[11px] text-zinc-400">
+                FB {data.account.fbLanguage.toUpperCase()}
               </span>
             </div>
+            <Link
+              href="/rules"
+              className="text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-900"
+            >
+              Atur ritme
+            </Link>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600">
-              <span className="inline-flex items-center gap-1.5">
-                <Activity
-                  className="h-3.5 w-3.5 shrink-0 text-zinc-400"
-                  strokeWidth={1.75}
-                />
-                <span>
-                  Gelombang{" "}
-                  <strong className="font-medium text-zinc-900">
-                    {data.worker.burstLikesMin}–{data.worker.burstLikesMax} Like
-                  </strong>
-                  ,{" "}
-                  <strong className="font-medium text-zinc-900">
-                    {data.worker.burstCommentsMin}–{data.worker.burstCommentsMax}{" "}
-                    Komen
-                  </strong>{" "}
-                  · Jeda{" "}
-                  <strong className="font-medium text-zinc-900">
-                    {data.worker.cooldownMinMinutes}–
-                    {data.worker.cooldownMaxMinutes}m
-                  </strong>
-                </span>
-              </span>
+          <div className="border-t border-zinc-100 px-4 py-5 sm:px-5">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              {waveCountdown
+                ? "Gelombang Berikutnya"
+                : effectiveStatus === "RUNNING"
+                  ? "Status Eksekusi"
+                  : effectiveStatus === "CHECKPOINT" ||
+                      effectiveStatus === "ERROR"
+                    ? "Status Perhatian"
+                    : "Status Worker"}
+            </div>
 
-              {effectiveStatus === "IDLE" && data.worker.isEnabled && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                  <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  <span>
-                    {nextWaveEstimate
-                      ? `Berikutnya ${nextWaveEstimate}`
-                      : "Menyiapkan gelombang..."}
-                  </span>
+            <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2">
+              <div
+                className={`font-mono text-3xl font-semibold tabular-nums tracking-tight sm:text-4xl ${
+                  effectiveStatus === "CHECKPOINT" ||
+                  effectiveStatus === "ERROR"
+                    ? "text-rose-700"
+                    : effectiveStatus === "STOPPED"
+                      ? "text-zinc-400"
+                      : "text-zinc-950"
+                }`}
+              >
+                {waveCountdown
+                  ? waveCountdown.primary
+                  : effectiveStatus === "RUNNING"
+                    ? "Aktif"
+                    : effectiveStatus === "CHECKPOINT"
+                      ? "Checkpoint"
+                      : effectiveStatus === "ERROR"
+                        ? "Error"
+                        : "Nonaktif"}
+              </div>
+
+              {waveCountdown?.targetClock && (
+                <span className="font-mono text-xs tabular-nums text-zinc-500">
+                  {waveCountdown.targetClock}
                 </span>
               )}
             </div>
 
-            {/* Compact Auto-Post Status & Countdown Bar */}
-            <Link
-              href="/autopost"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50/80 px-3 py-2 text-xs transition-colors hover:border-zinc-300 hover:bg-zinc-100/70"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <PenSquare
-                  className="h-3.5 w-3.5 shrink-0 text-zinc-500"
-                  strokeWidth={1.75}
-                />
-                <span className="font-semibold text-zinc-900">Auto-Post</span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                    data.autoPost.enabled
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-zinc-200 bg-white text-zinc-500"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      data.autoPost.enabled ? "bg-emerald-500" : "bg-zinc-400"
-                    }`}
-                  />
-                  {data.autoPost.enabled ? "Aktif" : "Nonaktif"}
-                </span>
-                <span className="truncate text-[11px] text-zinc-500">
-                  {data.autoPost.location}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {data.autoPost.triggerNow ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-zinc-900 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium text-white">
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                    <span>Tes 1x antre</span>
-                  </span>
-                ) : data.autoPost.enabled ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                    <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                    <span>
-                      {autoPostCountdown
-                        ? `Posting ${autoPostCountdown}`
-                        : "Siap posting"}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="text-[11px] text-zinc-400">
-                    {data.autoPost.cooldownMinHours}–
-                    {data.autoPost.cooldownMaxHours}j · Atur →
-                  </span>
-                )}
-              </div>
-            </Link>
+            <p className="mt-3 text-xs text-zinc-500">
+              Gelombang{" "}
+              <span className="font-mono tabular-nums text-zinc-800">
+                {data.worker.burstLikesMin}–{data.worker.burstLikesMax}
+              </span>{" "}
+              Like ·{" "}
+              <span className="font-mono tabular-nums text-zinc-800">
+                {data.worker.burstCommentsMin}–{data.worker.burstCommentsMax}
+              </span>{" "}
+              Komen · Jeda{" "}
+              <span className="font-mono tabular-nums text-zinc-800">
+                {data.worker.cooldownMinMinutes}–
+                {data.worker.cooldownMaxMinutes}m
+              </span>
+            </p>
           </div>
 
-          {/* Middle Row: 3 Clickable Status Pills */}
-          <div className="grid grid-cols-3 gap-2">
-            <Link
-              href="/account"
-              className="group flex flex-col justify-between rounded-xl border border-zinc-200 bg-zinc-50/70 px-2.5 py-2 transition-colors hover:border-zinc-300 hover:bg-zinc-100/70 sm:px-3"
-            >
-              <span className="text-[11px] font-medium text-zinc-500">
-                Cookies
-              </span>
-              <span className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    data.account.hasCookies ? "bg-emerald-500" : "bg-amber-500"
-                  }`}
-                />
-                <span className="truncate">
-                  {data.account.hasCookies ? "Tersimpan" : "Kosong"}
-                </span>
-              </span>
-            </Link>
-
-            <Link
-              href="/account"
-              className="group flex flex-col justify-between rounded-xl border border-zinc-200 bg-zinc-50/70 px-2.5 py-2 transition-colors hover:border-zinc-300 hover:bg-zinc-100/70 sm:px-3"
-            >
-              <span className="text-[11px] font-medium text-zinc-500">
-                Proxy
-              </span>
-              <span className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    data.account.hasProxy ? "bg-emerald-500" : "bg-zinc-400"
-                  }`}
-                />
-                <span className="truncate">
-                  {data.account.hasProxy ? "Aktif" : "Langsung"}
-                </span>
-              </span>
-            </Link>
-
-            <Link
-              href="/llm"
-              className="group flex flex-col justify-between rounded-xl border border-zinc-200 bg-zinc-50/70 px-2.5 py-2 transition-colors hover:border-zinc-300 hover:bg-zinc-100/70 sm:px-3"
-            >
-              <span className="text-[11px] font-medium text-zinc-500">
-                AI LLM
-              </span>
-              <span className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    llmReady ? "bg-emerald-500" : "bg-amber-500"
-                  }`}
-                />
-                <span className="truncate">
-                  {llmReady ? "Siap" : "Belum diset"}
-                </span>
-              </span>
-            </Link>
-          </div>
-
-          {/* Bottom Row: Full-Width Primary Control Button */}
-          <div>
+          <div className="border-t border-zinc-100 px-4 py-3.5 sm:px-5">
             {data.worker.isEnabled ? (
               <button
                 type="button"
                 onClick={() => void handleWorkerToggle("stop")}
                 disabled={toggling}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-950 bg-white px-4 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-zinc-100 active:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#0a0a0a] bg-white px-4 py-2.5 text-sm font-semibold text-[#0a0a0a] transition-colors hover:bg-zinc-50 active:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {toggling ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
                     <span>Menghentikan Worker...</span>
                   </>
                 ) : (
                   <>
-                    <Square className="h-4 w-4 fill-current" strokeWidth={1.75} />
+                    <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.75} />
                     <span>Stop Worker</span>
                   </>
                 )}
@@ -565,19 +496,19 @@ export default function DashboardPage() {
                 type="button"
                 onClick={() => void handleWorkerToggle("start")}
                 disabled={toggling}
-                className="btn-primary w-full py-3 font-semibold"
+                className="btn-primary w-full py-2.5 font-semibold"
               >
                 {toggling ? (
                   <>
                     <Loader2
                       className="h-4 w-4 animate-spin text-white"
-                      strokeWidth={2}
+                      strokeWidth={1.75}
                     />
                     <span>Memulai Worker...</span>
                   </>
                 ) : (
                   <>
-                    <Play className="h-4 w-4 fill-current text-white" strokeWidth={1.75} />
+                    <Play className="h-3.5 w-3.5 fill-current text-white" strokeWidth={1.75} />
                     <span>Start Worker</span>
                   </>
                 )}
@@ -587,62 +518,186 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Compact 3-Column KPI Grid */}
+      {/* 3-Column KPI Grid */}
       {data && (
         <section
           aria-label="Ringkasan interaksi hari ini"
-          className="grid grid-cols-3 gap-2.5"
+          className="grid grid-cols-3 gap-2.5 sm:gap-3"
         >
-          <div className="card-surface flex flex-col justify-between p-3.5 sm:p-4">
-            <div className="text-2xl font-semibold tabular-nums tracking-tight text-zinc-950 sm:text-3xl">
+          <div className="card-surface flex flex-col justify-between p-4">
+            <div className="font-mono text-2xl font-semibold tabular-nums tracking-tight text-zinc-950 sm:text-3xl">
               {data.stats.likesToday}
             </div>
-            <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
-              <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.75} />
+            <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.5} />
               <span className="truncate">Like</span>
             </div>
           </div>
 
-          <div className="card-surface flex flex-col justify-between p-3.5 sm:p-4">
-            <div className="text-2xl font-semibold tabular-nums tracking-tight text-zinc-950 sm:text-3xl">
+          <div className="card-surface flex flex-col justify-between p-4">
+            <div className="font-mono text-2xl font-semibold tabular-nums tracking-tight text-zinc-950 sm:text-3xl">
               {data.stats.commentsToday}
             </div>
-            <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
-              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.75} />
+            <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.5} />
               <span className="truncate">Komentar</span>
             </div>
           </div>
 
-          <div className="card-surface flex flex-col justify-between p-3.5 sm:p-4">
-            <div className="text-2xl font-semibold tabular-nums tracking-tight text-zinc-950 sm:text-3xl">
+          <div className="card-surface flex flex-col justify-between p-4">
+            <div className="font-mono text-2xl font-semibold tabular-nums tracking-tight text-zinc-950 sm:text-3xl">
               {data.stats.skippedToday}
             </div>
-            <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
-              <SkipForward className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.75} />
+            <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <SkipForward className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.5} />
               <span className="truncate">Dilewati</span>
             </div>
           </div>
         </section>
       )}
 
+      {/* Compact System Status Strip (Single Flat Card with Hairline Dividers) */}
+      {data && (
+        <section
+          aria-label="Status ringkas sistem"
+          className="card-surface overflow-hidden divide-y divide-zinc-100"
+        >
+          <Link
+            href="/account"
+            className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-zinc-50/70 sm:px-5 sm:text-sm"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ShieldCheck
+                className="h-4 w-4 shrink-0 text-zinc-400"
+                strokeWidth={1.5}
+              />
+              <span className="font-medium text-zinc-800">Cookies &amp; Sesi</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    data.account.hasCookies ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+                />
+                <span>{data.account.hasCookies ? "Valid" : "Kosong"}</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.65} />
+            </div>
+          </Link>
+
+          <Link
+            href="/account"
+            className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-zinc-50/70 sm:px-5 sm:text-sm"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Globe
+                className="h-4 w-4 shrink-0 text-zinc-400"
+                strokeWidth={1.5}
+              />
+              <span className="font-medium text-zinc-800">Proxy</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    data.account.hasProxy ? "bg-emerald-500" : "bg-zinc-300"
+                  }`}
+                />
+                <span>{data.account.hasProxy ? "Aktif" : "Langsung"}</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.65} />
+            </div>
+          </Link>
+
+          <Link
+            href="/llm"
+            className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-zinc-50/70 sm:px-5 sm:text-sm"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Sparkles
+                className="h-4 w-4 shrink-0 text-zinc-400"
+                strokeWidth={1.5}
+              />
+              <span className="font-medium text-zinc-800">AI LLM</span>
+              {data.activeLlm?.model && (
+                <span className="hidden truncate font-mono text-[11px] text-zinc-400 sm:inline">
+                  {data.activeLlm.model}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    llmReady ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+                />
+                <span>{llmReady ? "Siap" : "Belum diset"}</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.65} />
+            </div>
+          </Link>
+
+          <Link
+            href="/autopost"
+            className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-zinc-50/70 sm:px-5 sm:text-sm"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <PenSquare
+                className="h-4 w-4 shrink-0 text-zinc-400"
+                strokeWidth={1.5}
+              />
+              <span className="shrink-0 font-medium text-zinc-800">
+                Auto-Post
+              </span>
+              <span className="truncate text-xs text-zinc-400">
+                {data.autoPost.location}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {data.autoPost.triggerNow ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-900">
+                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
+                  <span>Tes 1x</span>
+                </span>
+              ) : data.autoPost.enabled ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <span className="font-mono text-[11px] tabular-nums text-zinc-600">
+                    {autoPostCountdown || "Aktif"}
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500">
+                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-300" />
+                  <span>Nonaktif</span>
+                </span>
+              )}
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.65} />
+            </div>
+          </Link>
+        </section>
+      )}
+
       {/* Recent Activity Log Feed */}
       <section className="card-surface overflow-hidden">
-        <div className="space-y-3 border-b border-zinc-200 px-4 py-3.5 sm:px-5">
+        <div className="space-y-3 border-b border-zinc-100 px-4 py-3.5 sm:px-5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-zinc-950">
                 Aktivitas Terbaru
               </h2>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-zinc-400">
                 Pembaruan otomatis setiap 10 detik
               </p>
             </div>
             <Link
               href="/logs"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950"
             >
               <span>Riwayat</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} />
             </Link>
           </div>
 
@@ -671,13 +726,13 @@ export default function DashboardPage() {
                   onClick={() => setLogFilter(pill.id)}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                     active
-                      ? "border-zinc-950 bg-zinc-950 text-white"
+                      ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
                       : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
                   }`}
                 >
                   <span>{pill.label}</span>
                   <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums leading-none ${
                       active
                         ? "bg-white/20 text-white"
                         : "bg-zinc-100 text-zinc-500"
@@ -702,7 +757,7 @@ export default function DashboardPage() {
             {filteredLogs.map((log) => (
               <div
                 key={log.id}
-                className="space-y-1.5 px-4 py-3 transition-colors hover:bg-zinc-50/70 sm:px-5"
+                className="space-y-1.5 px-4 py-3.5 transition-colors hover:bg-zinc-50/60 sm:px-5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <LogLevelBadge level={log.level} />
@@ -722,19 +777,19 @@ export default function DashboardPage() {
                         href={log.postUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-50 hover:text-zinc-950"
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                       >
                         <span>Post</span>
-                        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                        <ExternalLink className="h-3 w-3" strokeWidth={1.65} />
                       </a>
                     )}
                     {log.screenshotPath && (
                       <button
                         type="button"
                         onClick={() => setModalLog(log)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-50 hover:text-zinc-950"
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                       >
-                        <ImageIcon className="h-3 w-3" strokeWidth={1.75} />
+                        <ImageIcon className="h-3 w-3" strokeWidth={1.65} />
                         <span>Screenshot</span>
                       </button>
                     )}

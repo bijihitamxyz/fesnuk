@@ -499,23 +499,27 @@ export default function AutoPostPage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
-        <div className="h-9 w-48 animate-pulse rounded-xl bg-zinc-200" />
-        <div className="h-80 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
-        <div className="h-56 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
+      <div className="space-y-5">
+        <div className="flex items-center justify-between">
+          <div className="h-9 w-44 animate-pulse rounded-xl bg-zinc-200/80" />
+          <div className="h-9 w-9 animate-pulse rounded-xl bg-zinc-200/80" />
+        </div>
+        <div className="h-14 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
+        <div className="h-96 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
+        <div className="h-52 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Header */}
-      <header className="flex items-center justify-between gap-3">
+      <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">
             Auto-Post Konten Lokal
           </h1>
-          <p className="text-xs text-zinc-500">
+          <p className="mt-0.5 text-xs text-zinc-500">
             Scrape tren daerah, kurasi AI, buat 1 foto, dan posting otomatis
             dengan gelombang acak.
           </p>
@@ -527,23 +531,23 @@ export default function AutoPostPage() {
           disabled={refreshing}
           aria-label="Muat ulang Auto-Post"
           title="Muat ulang"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-50"
+          className="btn-icon"
         >
           <RefreshCw
             className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
-            strokeWidth={1.75}
+            strokeWidth={1.65}
           />
         </button>
       </header>
 
       {/* Live Status Strip */}
-      <div className="card-surface flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-        <div className="flex items-center gap-2">
+      <div className="card-surface flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 text-xs sm:px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
               enabled
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border-zinc-200 bg-zinc-100 text-zinc-600"
+                ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-700"
+                : "border-zinc-200 bg-zinc-100/80 text-zinc-600"
             }`}
           >
             <span
@@ -551,24 +555,29 @@ export default function AutoPostPage() {
                 enabled ? "bg-emerald-500" : "bg-zinc-400"
               }`}
             />
-            {enabled ? "AKTIF" : "NONAKTIF"}
+            {enabled ? "ACTIVE" : "NONAKTIF"}
           </span>
-          <span className="inline-flex items-center gap-1 text-zinc-600">
-            <MapPin className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-            <span className="font-medium text-zinc-900">{location}</span>
+          <span className="inline-flex min-w-0 items-center gap-1 text-zinc-600">
+            <MapPin
+              className="h-3.5 w-3.5 shrink-0 text-zinc-400"
+              strokeWidth={1.5}
+            />
+            <span className="truncate font-medium text-zinc-900">
+              {location}
+            </span>
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {triggerNow && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-zinc-900 bg-zinc-950 px-2.5 py-0.5 text-[11px] font-medium text-white">
-              <Loader2 className="h-3 w-3 animate-spin" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#0a0a0a] bg-[#0a0a0a] px-2.5 py-0.5 font-mono text-[11px] font-medium text-white">
+              <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.75} />
               <span>Antrean Tes 1x</span>
             </span>
           )}
           {enabled && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-700">
-              <Clock className="h-3 w-3" strokeWidth={1.75} />
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-zinc-600">
+              <Clock className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
               <span>
                 {countdown ? `Berikutnya ${countdown}` : "Menunggu giliran..."}
               </span>
@@ -582,34 +591,37 @@ export default function AutoPostPage() {
         <div
           className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
             feedback.type === "ok"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800"
+              ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-800"
+              : "border-rose-200/80 bg-rose-50/70 text-rose-800"
           }`}
         >
           {feedback.type === "ok" ? (
             <CheckCircle2
               className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           ) : (
             <AlertCircle
               className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           )}
           <span>{feedback.text}</span>
         </div>
       )}
 
-      {/* Settings Form */}
-      <form onSubmit={handleSave} className="card-surface space-y-5 p-4 sm:p-5">
-        {/* Toggle Switch */}
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3.5 py-3">
+      {/* Settings Form — Single Flat Card with Hairline Dividers */}
+      <form
+        onSubmit={handleSave}
+        className="card-surface divide-y divide-zinc-100"
+      >
+        {/* 1. Sakelar Aktif */}
+        <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
           <div className="min-w-0">
             <div className="text-sm font-semibold text-zinc-950">
               Aktifkan Auto-Post Lokal
             </div>
-            <p className="text-xs text-zinc-500">
+            <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">
               Jalan bergantian dengan Like/Komen tanpa membuka 2 browser
               sekaligus.
             </p>
@@ -620,7 +632,7 @@ export default function AutoPostPage() {
             aria-checked={enabled}
             onClick={() => setEnabled((prev) => !prev)}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-              enabled ? "bg-zinc-950" : "bg-zinc-300"
+              enabled ? "bg-[#0a0a0a]" : "bg-zinc-200"
             }`}
           >
             <span
@@ -631,8 +643,8 @@ export default function AutoPostPage() {
           </button>
         </div>
 
-        {/* Location Input */}
-        <div>
+        {/* 2. Lokasi Target */}
+        <div className="p-4 sm:p-5">
           <label htmlFor="autopost-location" className="label-base">
             Lokasi Target
           </label>
@@ -651,18 +663,18 @@ export default function AutoPostPage() {
           </p>
         </div>
 
-        {/* Scrape Categories */}
-        <div className="space-y-2.5">
+        {/* 3. Kategori Scrape */}
+        <div className="space-y-3 p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="label-base mb-0">Kategori Scrape</span>
-            <span className="text-[11px] tabular-nums text-zinc-500">
+            <span className="label-base !mb-0">Kategori Scrape</span>
+            <span className="font-mono text-[11px] tabular-nums text-zinc-500">
               {activeCategoriesCount > 0
                 ? `${activeCategoriesCount} aktif`
                 : "Topik umum"}
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {categories.map((cat) => {
               const isCustom = !isDefaultAutoPostCategoryId(cat.id);
 
@@ -675,14 +687,14 @@ export default function AutoPostPage() {
                     onClick={() => handleToggleCategory(cat.id)}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
                       cat.enabled
-                        ? "border-zinc-950 bg-zinc-950 text-white"
-                        : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                        ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                     }`}
                   >
                     {cat.enabled && (
                       <Check
                         className="h-3.5 w-3.5 shrink-0"
-                        strokeWidth={2.25}
+                        strokeWidth={2}
                       />
                     )}
                     <span>{cat.label}</span>
@@ -695,8 +707,8 @@ export default function AutoPostPage() {
                   key={cat.id}
                   className={`inline-flex items-center rounded-full border text-xs font-medium transition-colors ${
                     cat.enabled
-                      ? "border-zinc-950 bg-zinc-950 text-white"
-                      : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                      ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
+                      : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                   }`}
                 >
                   <button
@@ -708,7 +720,7 @@ export default function AutoPostPage() {
                     {cat.enabled && (
                       <Check
                         className="h-3.5 w-3.5 shrink-0"
-                        strokeWidth={2.25}
+                        strokeWidth={2}
                       />
                     )}
                     <span>{cat.label}</span>
@@ -724,14 +736,14 @@ export default function AutoPostPage() {
                         : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900"
                     }`}
                   >
-                    <X className="h-3 w-3" strokeWidth={2.25} />
+                    <X className="h-3 w-3" strokeWidth={2} />
                   </button>
                 </span>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 pt-0.5">
             <input
               type="text"
               value={customCategoryInput}
@@ -752,19 +764,19 @@ export default function AutoPostPage() {
               disabled={!customCategoryInput.trim() || categories.length >= 30}
               className="btn-secondary shrink-0 px-3 py-2 text-xs font-medium"
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Tambah</span>
             </button>
           </div>
 
-          <p className="helper-text">
+          <p className="helper-text !mt-1">
             Jika semua kategori dimatikan, scrape otomatis mencari topik umum di
             lokasi tersebut.
           </p>
         </div>
 
-        {/* Gaya Caption & Gaya Foto */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {/* 4. Gaya Caption & Gaya Foto */}
+        <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
           <div>
             <label htmlFor="autopost-caption-style" className="label-base">
               Gaya Caption
@@ -806,8 +818,8 @@ export default function AutoPostPage() {
           </div>
         </div>
 
-        {/* Optional Local Group URLs */}
-        <div>
+        {/* 5. URL Grup Lokal (Opsional) */}
+        <div className="p-4 sm:p-5">
           <label htmlFor="autopost-groups" className="label-base">
             URL Grup Lokal{" "}
             <span className="font-normal text-zinc-400">(opsional)</span>
@@ -828,8 +840,8 @@ export default function AutoPostPage() {
           </p>
         </div>
 
-        {/* Cooldown Range (Min - Max Hours) */}
-        <div>
+        {/* 6. Jeda Gelombang Acak (Jam) */}
+        <div className="p-4 sm:p-5">
           <span className="label-base">Jeda Gelombang Acak (Jam)</span>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -848,7 +860,7 @@ export default function AutoPostPage() {
                 onChange={(e) =>
                   setCooldownMinHours(Math.max(1, Number(e.target.value) || 1))
                 }
-                className="input-base tabular-nums"
+                className="input-base font-mono tabular-nums"
               />
             </div>
             <div>
@@ -867,20 +879,24 @@ export default function AutoPostPage() {
                 onChange={(e) =>
                   setCooldownMaxHours(Math.max(1, Number(e.target.value) || 1))
                 }
-                className="input-base tabular-nums"
+                className="input-base font-mono tabular-nums"
               />
             </div>
           </div>
           <p className="helper-text">
             Tanpa jadwal tetap: setiap selesai 1 postingan, worker mengacak jeda
-            dalam satuan menit antara {cooldownMinHours}–{cooldownMaxHours} jam.
+            dalam satuan menit antara{" "}
+            <span className="font-mono tabular-nums text-zinc-700">
+              {cooldownMinHours}–{cooldownMaxHours}
+            </span>{" "}
+            jam.
           </p>
         </div>
 
-        {/* Image Generator Provider */}
-        <div className="space-y-3 border-t border-zinc-100 pt-4">
+        {/* 7. Generator Foto */}
+        <div className="space-y-4 p-4 sm:p-5">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-            <Sparkles className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+            <Sparkles className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.65} />
             <span>Generator Foto</span>
           </div>
 
@@ -888,10 +904,10 @@ export default function AutoPostPage() {
             <button
               type="button"
               onClick={() => setImageProvider("pollinations")}
-              className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+              className={`rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
                 !isByok
-                  ? "border-zinc-950 bg-zinc-950 text-white"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                  ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
+                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
               }`}
             >
               <div className="text-xs font-semibold">
@@ -911,10 +927,10 @@ export default function AutoPostPage() {
               onClick={() => {
                 if (!isByok) setImageProvider("openai");
               }}
-              className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+              className={`rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
                 isByok
-                  ? "border-zinc-950 bg-zinc-950 text-white"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                  ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
+                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
               }`}
             >
               <div className="text-xs font-semibold">BYOK (API Key)</div>
@@ -929,7 +945,7 @@ export default function AutoPostPage() {
           </div>
 
           {isByok && (
-            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+            <div className="space-y-4 border-t border-zinc-100 pt-4">
               <div>
                 <label htmlFor="autopost-byok-mode" className="label-base">
                   Provider BYOK
@@ -1018,7 +1034,7 @@ export default function AutoPostPage() {
                       ? "•••••••••••••••• (tersimpan terenkripsi — kosongkan jika tetap)"
                       : "Masukkan API Key (dienkripsi AES-256-GCM)"
                   }
-                  className="input-base"
+                  className="input-base font-mono text-xs"
                   autoComplete="off"
                 />
               </div>
@@ -1033,7 +1049,7 @@ export default function AutoPostPage() {
                     Model Generator Foto
                   </label>
                   {allFetchedModels.length > 0 && (
-                    <span className="text-[11px] tabular-nums text-zinc-500">
+                    <span className="font-mono text-[11px] tabular-nums text-zinc-500">
                       {allFetchedModels.length} model siap dipilih
                     </span>
                   )}
@@ -1105,7 +1121,7 @@ export default function AutoPostPage() {
               </div>
 
               {/* Compact action buttons: Ambil Model & Tes Koneksi */}
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => void handleFetchImageModels()}
@@ -1119,7 +1135,7 @@ export default function AutoPostPage() {
                     </>
                   ) : (
                     <>
-                      <ListFilter className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <ListFilter className="h-3.5 w-3.5" strokeWidth={1.65} />
                       <span>Ambil Model</span>
                     </>
                   )}
@@ -1138,7 +1154,7 @@ export default function AutoPostPage() {
                     </>
                   ) : (
                     <>
-                      <PlugZap className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <PlugZap className="h-3.5 w-3.5" strokeWidth={1.65} />
                       <span>Tes Koneksi</span>
                     </>
                   )}
@@ -1148,56 +1164,56 @@ export default function AutoPostPage() {
               {/* Fetch Models Status */}
               {modelsFeedback && (
                 <div
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-snug ${
+                  className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-xs leading-relaxed ${
                     modelsFeedback.type === "ok"
-                      ? "border-zinc-200 bg-white text-zinc-700"
-                      : "border-rose-200 bg-rose-50 text-rose-800"
+                      ? "bg-zinc-50 text-zinc-700"
+                      : "bg-rose-50/70 text-rose-800"
                   }`}
                 >
                   {modelsFeedback.type === "ok" ? (
                     <CheckCircle2
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-700"
-                      strokeWidth={1.75}
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-600"
+                      strokeWidth={1.65}
                     />
                   ) : (
                     <AlertCircle
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600"
-                      strokeWidth={1.75}
+                      strokeWidth={1.65}
                     />
                   )}
-                  <span>{modelsFeedback.text}</span>
+                  <span className="font-mono tabular-nums">
+                    {modelsFeedback.text}
+                  </span>
                 </div>
               )}
 
               {/* Connection Test Inline Result */}
               {imageApiTestResult && (
                 <div
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-snug ${
+                  className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-xs leading-relaxed ${
                     imageApiTestResult.ok
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-rose-200 bg-rose-50 text-rose-800"
+                      ? "bg-emerald-50/70 text-emerald-800"
+                      : "bg-rose-50/70 text-rose-800"
                   }`}
                 >
                   {imageApiTestResult.ok ? (
                     <CheckCircle2
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600"
-                      strokeWidth={1.75}
+                      strokeWidth={1.65}
                     />
                   ) : (
                     <AlertCircle
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600"
-                      strokeWidth={1.75}
+                      strokeWidth={1.65}
                     />
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold">
-                        {imageApiTestResult.ok
-                          ? "Koneksi Valid"
-                          : "Koneksi Gagal"}
+                        {imageApiTestResult.ok ? "Valid" : "Gagal"}
                       </span>
                       {imageApiTestResult.latencyMs > 0 && (
-                        <span className="rounded-md bg-white/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-700">
+                        <span className="font-mono text-[11px] tabular-nums text-zinc-600">
                           {imageApiTestResult.latencyMs} ms
                         </span>
                       )}
@@ -1205,8 +1221,8 @@ export default function AutoPostPage() {
                         <span
                           className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
                             imageApiTestResult.modelFound
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
+                              ? "bg-emerald-100/80 text-emerald-800"
+                              : "bg-amber-100/80 text-amber-800"
                           }`}
                         >
                           {imageApiTestResult.modelFound
@@ -1223,8 +1239,8 @@ export default function AutoPostPage() {
           )}
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-col gap-2.5 border-t border-zinc-100 pt-4 sm:flex-row">
+        {/* 8. Action Buttons */}
+        <div className="flex flex-col gap-2.5 p-4 sm:flex-row sm:p-5">
           <button
             type="submit"
             disabled={saving}
@@ -1237,7 +1253,7 @@ export default function AutoPostPage() {
               </>
             ) : (
               <>
-                <Save className="h-4 w-4" strokeWidth={1.75} />
+                <Save className="h-4 w-4" strokeWidth={1.65} />
                 <span>Simpan</span>
               </>
             )}
@@ -1256,7 +1272,7 @@ export default function AutoPostPage() {
               </>
             ) : (
               <>
-                <Send className="h-4 w-4" strokeWidth={1.75} />
+                <Send className="h-4 w-4" strokeWidth={1.65} />
                 <span>Tes Posting 1x Sekarang</span>
               </>
             )}
@@ -1266,14 +1282,14 @@ export default function AutoPostPage() {
 
       {/* Auto-Post History List */}
       <section className="card-surface overflow-hidden">
-        <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3 sm:px-5">
+        <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2">
-            <PenSquare className="h-4 w-4 text-zinc-500" strokeWidth={1.75} />
+            <PenSquare className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
             <h2 className="text-sm font-semibold text-zinc-950">
               Riwayat Postingan
             </h2>
           </div>
-          <span className="text-xs text-zinc-500 tabular-nums">
+          <span className="font-mono text-xs tabular-nums text-zinc-400">
             {history.length} terbaru
           </span>
         </div>
@@ -1296,13 +1312,13 @@ export default function AutoPostPage() {
 
               return (
                 <li key={item.id} className="p-4 sm:px-5">
-                  <div className="flex gap-3">
+                  <div className="flex gap-3.5">
                     {/* Thumbnail */}
                     {imageUrl ? (
                       <button
                         type="button"
                         onClick={() => setPreviewItem(item)}
-                        className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 focus:outline-none focus:ring-2 focus:ring-zinc-950"
+                        className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 focus:outline-none focus:ring-2 focus:ring-zinc-900"
                         title="Lihat foto penuh"
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1322,12 +1338,12 @@ export default function AutoPostPage() {
                     {/* Details */}
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                            className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${
                               isPosted
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border-rose-200 bg-rose-50 text-rose-700"
+                                ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-700"
+                                : "border-rose-200/80 bg-rose-50/70 text-rose-700"
                             }`}
                           >
                             {item.status}
@@ -1336,7 +1352,7 @@ export default function AutoPostPage() {
                             {item.location}
                           </span>
                         </div>
-                        <time className="text-[11px] tabular-nums text-zinc-400">
+                        <time className="font-mono text-[11px] tabular-nums text-zinc-400">
                           {formatDateTime(item.createdAt)}
                         </time>
                       </div>
@@ -1352,7 +1368,7 @@ export default function AutoPostPage() {
                       )}
 
                       {item.errorMessage && (
-                        <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] leading-snug text-rose-700">
+                        <p className="rounded-lg bg-rose-50/70 px-2.5 py-1.5 text-[11px] leading-snug text-rose-700">
                           {item.errorMessage}
                         </p>
                       )}
@@ -1368,11 +1384,11 @@ export default function AutoPostPage() {
       {/* Lightbox Image Preview Modal */}
       {previewItem && previewItem.imageFilename && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-[2px]"
           onClick={() => setPreviewItem(null)}
         >
           <div
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl"
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
@@ -1381,7 +1397,10 @@ export default function AutoPostPage() {
                   {previewItem.topic}
                 </div>
                 <div className="text-[11px] text-zinc-500">
-                  {previewItem.location} · {formatDateTime(previewItem.createdAt)}
+                  {previewItem.location} ·{" "}
+                  <span className="font-mono tabular-nums">
+                    {formatDateTime(previewItem.createdAt)}
+                  </span>
                 </div>
               </div>
               <button
@@ -1390,10 +1409,10 @@ export default function AutoPostPage() {
                 aria-label="Tutup pratinjau"
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" strokeWidth={1.65} />
               </button>
             </div>
-            <div className="bg-zinc-100">
+            <div className="bg-[#f8f8f8]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={`/api/autopost-images/${encodeURIComponent(previewItem.imageFilename)}`}

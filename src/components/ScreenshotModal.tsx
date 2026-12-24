@@ -52,11 +52,11 @@ export function ScreenshotModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-3 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 backdrop-blur-[2px] sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl"
+        className="w-full max-w-4xl overflow-hidden rounded-2xl border border-zinc-200 bg-white"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5 sm:py-3.5">
@@ -66,7 +66,10 @@ export function ScreenshotModal({
             </h3>
             {(caption || timestamp) && (
               <p className="mt-0.5 truncate text-xs text-zinc-500">
-                {timestamp ? `${timestamp} · ` : ""}
+                {timestamp && (
+                  <span className="font-mono tabular-nums">{timestamp}</span>
+                )}
+                {timestamp && caption ? " · " : ""}
                 {caption}
               </p>
             )}
@@ -79,21 +82,21 @@ export function ScreenshotModal({
               className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
               title="Buka di tab baru"
             >
-              <ExternalLink className="h-3.5 w-3.5 text-zinc-700" strokeWidth={1.75} />
+              <ExternalLink className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.65} />
               <span>Tab Baru</span>
             </a>
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950"
               aria-label="Tutup modal"
             >
-              <X className="h-4 w-4" strokeWidth={1.75} />
+              <X className="h-4 w-4" strokeWidth={1.65} />
             </button>
           </div>
         </div>
 
-        <div className="max-h-[76vh] overflow-auto bg-zinc-100 p-3 sm:p-4">
+        <div className="max-h-[76vh] overflow-auto bg-[#f8f8f8] p-3 sm:p-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={imgSrc}

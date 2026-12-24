@@ -178,14 +178,14 @@ export default function AccountSessionPage() {
   }, [loadAccount]);
 
   return (
-    <div className="space-y-4 sm:space-y-5">
+    <div className="space-y-5">
       {/* Header */}
       <header className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-950 sm:text-xl">
+        <div className="min-w-0">
+          <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">
             Akun &amp; Sesi
           </h1>
-          <p className="mt-0.5 text-xs text-zinc-500 sm:text-sm">
+          <p className="mt-0.5 text-xs text-zinc-500">
             Hubungkan sesi Facebook, atur proxy opsional, dan bahasa antarmuka.
           </p>
         </div>
@@ -194,9 +194,9 @@ export default function AccountSessionPage() {
           type="button"
           onClick={() => void handleLogout()}
           disabled={loggingOut}
-          className="btn-secondary !px-3 !py-2 text-xs md:hidden"
+          className="btn-secondary shrink-0 !px-3 !py-2 text-xs md:hidden"
         >
-          <LogOut className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.75} />
+          <LogOut className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.65} />
           <span>{loggingOut ? "Keluar..." : "Keluar"}</span>
         </button>
       </header>
@@ -210,7 +210,7 @@ export default function AccountSessionPage() {
                 className={`h-4 w-4 shrink-0 ${
                   account.hasCookies ? "text-emerald-600" : "text-amber-600"
                 }`}
-                strokeWidth={1.75}
+                strokeWidth={1.65}
               />
               <span className="text-sm font-semibold text-zinc-950">
                 {account.hasCookies
@@ -218,7 +218,7 @@ export default function AccountSessionPage() {
                   : "Cookies Belum Tersimpan"}
               </span>
             </div>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs leading-relaxed text-zinc-500">
               Raw cookies terenkripsi di database dan tidak dikirim ulang ke browser.
             </p>
             {account.lastError && (
@@ -237,7 +237,7 @@ export default function AccountSessionPage() {
                 disabled={saving}
                 className="btn-secondary !px-3 !py-1.5 text-xs"
               >
-                <Trash2 className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.75} />
+                <Trash2 className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.65} />
                 <span>Hapus Sesi</span>
               </button>
             )}
@@ -250,19 +250,19 @@ export default function AccountSessionPage() {
         <div
           className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
             feedback.type === "ok"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800"
+              ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-800"
+              : "border-rose-200/80 bg-rose-50/70 text-rose-800"
           }`}
         >
           {feedback.type === "ok" ? (
             <CheckCircle2
               className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           ) : (
             <AlertCircle
               className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           )}
           <span>{feedback.text}</span>
@@ -270,24 +270,24 @@ export default function AccountSessionPage() {
       )}
 
       {/* 2-Tab Segmented Switcher */}
-      <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-200 bg-white p-1.5">
+      <div className="grid grid-cols-2 gap-1 rounded-2xl border border-zinc-200 bg-white p-1">
         <button
           type="button"
           onClick={() => {
             setActiveTab("live");
             setFeedback(null);
           }}
-          className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+          className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === "live"
-              ? "bg-zinc-950 text-white"
-              : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              ? "bg-[#0a0a0a] text-white"
+              : "text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
           }`}
         >
           <MonitorPlay
             className={`h-4 w-4 shrink-0 ${
-              activeTab === "live" ? "text-white" : "text-zinc-500"
+              activeTab === "live" ? "text-white" : "text-zinc-400"
             }`}
-            strokeWidth={1.75}
+            strokeWidth={1.65}
           />
           <span>Login Langsung</span>
         </button>
@@ -298,17 +298,17 @@ export default function AccountSessionPage() {
             setActiveTab("manual");
             setFeedback(null);
           }}
-          className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+          className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === "manual"
-              ? "bg-zinc-950 text-white"
-              : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              ? "bg-[#0a0a0a] text-white"
+              : "text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
           }`}
         >
           <FileJson
             className={`h-4 w-4 shrink-0 ${
-              activeTab === "manual" ? "text-white" : "text-zinc-500"
+              activeTab === "manual" ? "text-white" : "text-zinc-400"
             }`}
-            strokeWidth={1.75}
+            strokeWidth={1.65}
           />
           <span>Import Cookie</span>
         </button>
@@ -324,8 +324,11 @@ export default function AccountSessionPage() {
           onConnected={handleLiveConnected}
         />
       ) : (
-        <form onSubmit={handleSaveManual} className="card-surface space-y-5 p-4 sm:p-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <form
+          onSubmit={handleSaveManual}
+          className="card-surface divide-y divide-zinc-100"
+        >
+          <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
             <div>
               <label htmlFor="acc-name" className="label-base">
                 Label Profil Akun
@@ -352,7 +355,7 @@ export default function AccountSessionPage() {
               <div className="relative">
                 <Globe
                   className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
-                  strokeWidth={1.75}
+                  strokeWidth={1.65}
                 />
                 <select
                   id="fb-lang"
@@ -377,7 +380,7 @@ export default function AccountSessionPage() {
             </div>
           </div>
 
-          <div>
+          <div className="p-4 sm:p-5">
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <label htmlFor="cookies-json" className="label-base !mb-0">
                 JSON Cookies (Cookie-Editor)
@@ -414,7 +417,7 @@ export default function AccountSessionPage() {
             </p>
           </div>
 
-          <div>
+          <div className="p-4 sm:p-5">
             <label htmlFor="proxy-url" className="label-base">
               Proxy URL (Opsional)
             </label>
@@ -432,7 +435,7 @@ export default function AccountSessionPage() {
             </p>
           </div>
 
-          <div className="flex justify-end border-t border-zinc-100 pt-4">
+          <div className="flex justify-end p-4 sm:p-5">
             <button
               type="submit"
               disabled={loading || saving}
@@ -440,12 +443,12 @@ export default function AccountSessionPage() {
             >
               {saving ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                  <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.65} />
                   <span>Menyimpan...</span>
                 </>
               ) : (
                 <>
-                  <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
+                  <Save className="h-4 w-4 text-white" strokeWidth={1.65} />
                   <span>Simpan Terenkripsi</span>
                 </>
               )}

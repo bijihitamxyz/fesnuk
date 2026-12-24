@@ -307,12 +307,12 @@ export default function LlmSettingsPage() {
   const currentFallbackPreset = presets?.[fbProvider];
 
   return (
-    <div className="space-y-4 sm:space-y-5">
+    <div className="space-y-5">
       <header>
-        <h1 className="text-lg font-semibold tracking-tight text-zinc-950 sm:text-xl">
+        <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">
           AI &amp; LLM
         </h1>
-        <p className="mt-0.5 text-xs text-zinc-500 sm:text-sm">
+        <p className="mt-0.5 text-xs text-zinc-500">
           Konfigurasi provider AI utama, gaya komentar personal, dan fallback otomatis.
         </p>
       </header>
@@ -321,34 +321,34 @@ export default function LlmSettingsPage() {
         <div
           className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
             feedback.type === "ok"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800"
+              ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-800"
+              : "border-rose-200/80 bg-rose-50/70 text-rose-800"
           }`}
         >
           {feedback.type === "ok" ? (
             <CheckCircle2
               className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           ) : (
             <AlertCircle
               className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           )}
           <span>{feedback.text}</span>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-4 sm:space-y-5">
+      <form onSubmit={handleSave} className="space-y-5">
         {/* Primary LLM Card */}
-        <section className="card-surface space-y-4 p-4 sm:p-6">
+        <section className="card-surface space-y-5 p-4 sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-semibold text-zinc-950">
                 Provider AI Utama
               </h2>
-              <p className="text-xs text-zinc-500">
+              <p className="mt-0.5 text-xs text-zinc-500">
                 Mendukung OpenAI-compatible API dan Google Gemini REST API.
               </p>
             </div>
@@ -360,11 +360,11 @@ export default function LlmSettingsPage() {
               className="btn-secondary self-start text-xs sm:self-auto"
             >
               {testingPrimary ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.65} />
               ) : (
                 <FlaskConical
-                  className="h-3.5 w-3.5 text-zinc-700"
-                  strokeWidth={1.75}
+                  className="h-3.5 w-3.5 text-zinc-600"
+                  strokeWidth={1.65}
                 />
               )}
               <span>{testingPrimary ? "Menguji..." : "Test Koneksi"}</span>
@@ -373,17 +373,21 @@ export default function LlmSettingsPage() {
 
           {primaryTestResult && (
             <div
-              className={`rounded-xl border p-3.5 text-xs ${
+              className={`rounded-xl px-3.5 py-3 text-xs ${
                 primaryTestResult.ok
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                  : "border-rose-200 bg-rose-50 text-rose-800"
+                  ? "bg-emerald-50/70 text-emerald-900"
+                  : "bg-rose-50/70 text-rose-800"
               }`}
             >
               {primaryTestResult.ok ? (
                 <div className="space-y-1">
                   <div className="font-semibold">
-                    Koneksi Berhasil ({primaryTestResult.latencyMs} ms) ·{" "}
-                    {primaryTestResult.model}
+                    Valid (
+                    <span className="font-mono tabular-nums">
+                      {primaryTestResult.latencyMs} ms
+                    </span>
+                    ) ·{" "}
+                    <span className="font-mono">{primaryTestResult.model}</span>
                   </div>
                   <div className="text-emerald-800">
                     Sampel komentar:{" "}
@@ -448,8 +452,8 @@ export default function LlmSettingsPage() {
                       onClick={() => setModel(presetModel)}
                       className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors ${
                         model === presetModel
-                          ? "border-zinc-950 bg-zinc-950 text-white"
-                          : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-400"
+                          ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
+                          : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950"
                       }`}
                     >
                       {presetModel}
@@ -470,7 +474,7 @@ export default function LlmSettingsPage() {
                 <div className="flex items-center gap-2">
                   {hasPrimaryKey && !clearPrimaryKey && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                      <ShieldCheck className="h-3 w-3" strokeWidth={2} />
+                      <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
                       Tersimpan
                     </span>
                   )}
@@ -513,7 +517,11 @@ export default function LlmSettingsPage() {
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label htmlFor="llm-temp" className="label-base !mb-0">
-                  Temperature ({temperature.toFixed(1)})
+                  Temperature (
+                  <span className="font-mono tabular-nums">
+                    {temperature.toFixed(1)}
+                  </span>
+                  )
                 </label>
                 {provider !== "custom" && (
                   <button
@@ -539,7 +547,7 @@ export default function LlmSettingsPage() {
                   disabled={loading}
                   value={temperature}
                   onChange={(e) => setTemperature(Number(e.target.value))}
-                  className="h-2 w-full cursor-pointer accent-zinc-950"
+                  className="h-1.5 w-full cursor-pointer accent-[#0a0a0a]"
                 />
                 <input
                   type="number"
@@ -549,7 +557,7 @@ export default function LlmSettingsPage() {
                   disabled={loading}
                   value={temperature}
                   onChange={(e) => setTemperature(Number(e.target.value))}
-                  className="input-base !w-20 text-center tabular-nums"
+                  className="input-base !w-20 text-center font-mono tabular-nums"
                 />
               </div>
               <p className="helper-text">
@@ -585,7 +593,7 @@ export default function LlmSettingsPage() {
             </div>
           )}
 
-          <div>
+          <div className="border-t border-zinc-100 pt-4">
             <label htmlFor="llm-prompt" className="label-base">
               System Prompt (Gaya Komentar)
             </label>
@@ -604,13 +612,13 @@ export default function LlmSettingsPage() {
           </div>
         </section>
 
-        {/* Fallback Strategy & Backup Provider */}
-        <section className="card-surface space-y-4 p-4 sm:p-6">
+        {/* Fallback Strategy & Backup Provider (Flat Card, Hairline Divider) */}
+        <section className="card-surface space-y-5 p-4 sm:p-5">
           <div>
             <h2 className="text-sm font-semibold text-zinc-950">
               Strategi Fallback
             </h2>
-            <p className="text-xs text-zinc-500">
+            <p className="mt-0.5 text-xs text-zinc-500">
               Tindakan otomatis saat provider AI utama timeout atau error 429/5xx.
             </p>
           </div>
@@ -641,9 +649,9 @@ export default function LlmSettingsPage() {
           </div>
 
           {fallbackAction === "use_fallback_provider" && (
-            <div className="space-y-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+            <div className="space-y-4 border-t border-zinc-100 pt-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-xs font-semibold text-zinc-800">
+                <div className="text-xs font-semibold text-zinc-900">
                   Provider Cadangan (Fallback)
                 </div>
                 <button
@@ -653,11 +661,11 @@ export default function LlmSettingsPage() {
                   className="btn-secondary self-start !px-3 !py-1.5 text-xs sm:self-auto"
                 >
                   {testingFallback ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.65} />
                   ) : (
                     <FlaskConical
-                      className="h-3.5 w-3.5 text-zinc-700"
-                      strokeWidth={1.75}
+                      className="h-3.5 w-3.5 text-zinc-600"
+                      strokeWidth={1.65}
                     />
                   )}
                   <span>
@@ -668,15 +676,23 @@ export default function LlmSettingsPage() {
 
               {fallbackTestResult && (
                 <div
-                  className={`rounded-xl border p-3 text-xs ${
+                  className={`rounded-xl px-3.5 py-2.5 text-xs ${
                     fallbackTestResult.ok
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                      : "border-rose-200 bg-rose-50 font-medium text-rose-800"
+                      ? "bg-emerald-50/70 text-emerald-900"
+                      : "bg-rose-50/70 font-medium text-rose-800"
                   }`}
                 >
-                  {fallbackTestResult.ok
-                    ? `Fallback OK (${fallbackTestResult.latencyMs} ms): "${fallbackTestResult.sampleComment}"`
-                    : `Fallback Gagal: ${fallbackTestResult.error}`}
+                  {fallbackTestResult.ok ? (
+                    <>
+                      Fallback Valid (
+                      <span className="font-mono tabular-nums">
+                        {fallbackTestResult.latencyMs} ms
+                      </span>
+                      ): &ldquo;{fallbackTestResult.sampleComment}&rdquo;
+                    </>
+                  ) : (
+                    <>Fallback Gagal: {fallbackTestResult.error}</>
+                  )}
                 </div>
               )}
 
@@ -726,8 +742,8 @@ export default function LlmSettingsPage() {
                           onClick={() => setFbModel(m)}
                           className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors ${
                             fbModel === m
-                              ? "border-zinc-950 bg-zinc-950 text-white"
-                              : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400"
+                              ? "border-[#0a0a0a] bg-[#0a0a0a] text-white"
+                              : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950"
                           }`}
                         >
                           {m}
@@ -776,7 +792,11 @@ export default function LlmSettingsPage() {
 
                 <div>
                   <label htmlFor="fb-temp" className="label-base">
-                    Temperature Cadangan ({fbTemperature.toFixed(1)})
+                    Temperature Cadangan (
+                    <span className="font-mono tabular-nums">
+                      {fbTemperature.toFixed(1)}
+                    </span>
+                    )
                   </label>
                   <input
                     id="fb-temp"
@@ -787,7 +807,7 @@ export default function LlmSettingsPage() {
                     disabled={loading}
                     value={fbTemperature}
                     onChange={(e) => setFbTemperature(Number(e.target.value))}
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
               </div>
@@ -821,12 +841,12 @@ export default function LlmSettingsPage() {
           >
             {saving ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.65} />
                 <span>Menyimpan...</span>
               </>
             ) : (
               <>
-                <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
+                <Save className="h-4 w-4 text-white" strokeWidth={1.65} />
                 <span>Simpan Konfigurasi AI</span>
               </>
             )}

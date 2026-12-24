@@ -48,12 +48,12 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12">
+    <div className="flex min-h-screen items-center justify-center bg-[#f8f8f8] px-4 py-12">
       <div className="w-full max-w-sm">
         <div className="card-surface p-6 sm:p-7">
           <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-white">
-              <Terminal className="h-5 w-5" strokeWidth={1.75} />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0a0a0a] text-white">
+              <Terminal className="h-5 w-5" strokeWidth={1.65} />
             </div>
             <div>
               <h1 className="text-base font-semibold tracking-tight text-zinc-950">
@@ -64,8 +64,8 @@ export default function LoginPage() {
           </div>
 
           {error && (
-            <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-2.5 text-xs text-rose-700">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
               <span>{error}</span>
             </div>
           )}
@@ -78,7 +78,7 @@ export default function LoginPage() {
               <div className="relative">
                 <KeyRound
                   className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
-                  strokeWidth={1.75}
+                  strokeWidth={1.65}
                 />
                 <input
                   id="password"
@@ -107,13 +107,13 @@ export default function LoginPage() {
             >
               {loading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                  <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.65} />
                   <span>Memverifikasi...</span>
                 </>
               ) : (
                 <>
                   <span>Masuk Console</span>
-                  <ArrowRight className="h-4 w-4 text-white" strokeWidth={1.75} />
+                  <ArrowRight className="h-4 w-4 text-white" strokeWidth={1.65} />
                 </>
               )}
             </button>

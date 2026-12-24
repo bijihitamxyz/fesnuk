@@ -407,45 +407,45 @@ export function LiveLoginPanel({
 
   const badgeTone =
     status === "CONNECTED"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+      ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-700"
       : status === "ERROR"
-        ? "border-rose-200 bg-rose-50 text-rose-700"
+        ? "border-rose-200/80 bg-rose-50/70 text-rose-700"
         : isSessionActive
-          ? "border-amber-200 bg-amber-50 text-amber-700"
-          : "border-zinc-200 bg-zinc-100 text-zinc-600";
+          ? "border-amber-200/80 bg-amber-50/70 text-amber-700"
+          : "border-zinc-200 bg-zinc-100/80 text-zinc-600";
 
   return (
-    <div className="card-surface space-y-5 p-4 sm:p-6">
+    <div className="card-surface divide-y divide-zinc-100">
       {/* Status Bar */}
-      <div className="flex flex-col gap-2 border-b border-zinc-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div className="min-w-0 space-y-1.5">
           <div className="text-xs font-medium text-zinc-500">
             Status Layar Login Langsung
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${badgeTone}`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badgeTone}`}
             >
               {status === "STARTING" && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
               )}
               {status === "READY" && (
-                <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
               )}
               {status === "CONNECTED" && (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" strokeWidth={2} />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.75} />
               )}
               {status === "ERROR" && (
-                <AlertCircle className="h-3.5 w-3.5 text-rose-600" strokeWidth={2} />
+                <AlertCircle className="h-3.5 w-3.5 text-rose-600" strokeWidth={1.75} />
               )}
               {status === "IDLE" && (
-                <span className="h-2 w-2 rounded-full bg-zinc-400" />
+                <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
               )}
               <span>{STATUS_DISPLAY_LABELS[status]}</span>
             </span>
 
             {isSessionActive && currentUrl && (
-              <span className="max-w-full truncate rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] text-zinc-600">
+              <span className="max-w-full truncate font-mono text-[11px] text-zinc-500">
                 {currentUrl}
               </span>
             )}
@@ -453,88 +453,90 @@ export function LiveLoginPanel({
         </div>
 
         {isSessionActive && (
-          <span className="text-[11px] text-zinc-500">
-            Auto-timeout 5 menit tanpa aktivitas
+          <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+            Auto-timeout 5 mnt
           </span>
         )}
       </div>
 
-      {statusDetail && (
-        <div
-          className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs sm:text-sm ${
-            status === "ERROR"
-              ? "border-rose-200 bg-rose-50 text-rose-800"
-              : status === "CONNECTED"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-zinc-200 bg-zinc-50 text-zinc-700"
-          }`}
-        >
-          {status === "CONNECTED" ? (
-            <CheckCircle2
-              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-              strokeWidth={1.75}
-            />
-          ) : status === "ERROR" ? (
-            <AlertCircle
-              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-              strokeWidth={1.75}
-            />
-          ) : null}
-          <span>{statusDetail}</span>
-        </div>
-      )}
-
-      {/* Pre-start Settings */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="live-proxy-url" className="label-base">
-            Proxy URL (Opsional)
-          </label>
-          <input
-            id="live-proxy-url"
-            type="text"
-            disabled={disabled || isSessionActive || busyAction === "start"}
-            value={proxyUrl}
-            onChange={(e) => onProxyUrlChange(e.target.value)}
-            placeholder="http://user:pass@host:port"
-            className="input-base font-mono text-xs"
-          />
-          <p className="helper-text">
-            Kosongkan untuk IP server langsung (HTTP/HTTPS &amp; SOCKS5).
-          </p>
-        </div>
-
-        <div>
-          <label htmlFor="live-fb-lang" className="label-base">
-            Bahasa Facebook (ID / EN)
-          </label>
-          <div className="relative">
-            <Globe
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
-              strokeWidth={1.75}
-            />
-            <select
-              id="live-fb-lang"
-              disabled={disabled || isSessionActive || busyAction === "start"}
-              value={fbLanguage}
-              onChange={(e) =>
-                onFbLanguageChange(e.target.value as AccountLanguage)
-              }
-              className="input-base pl-10"
-            >
-              <option value="id">ID — Bahasa Indonesia</option>
-              <option value="en">EN — English</option>
-            </select>
+      {/* Status Detail + Pre-start Settings */}
+      <div className="space-y-4 p-4 sm:p-5">
+        {statusDetail && (
+          <div
+            className={`flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm ${
+              status === "ERROR"
+                ? "bg-rose-50/70 text-rose-800"
+                : status === "CONNECTED"
+                  ? "bg-emerald-50/70 text-emerald-800"
+                  : "bg-zinc-50 text-zinc-700"
+            }`}
+          >
+            {status === "CONNECTED" ? (
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                strokeWidth={1.65}
+              />
+            ) : status === "ERROR" ? (
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+                strokeWidth={1.65}
+              />
+            ) : null}
+            <span>{statusDetail}</span>
           </div>
-          <p className="helper-text">
-            Samakan dengan bahasa akun agar worker mengenali tombol.
-          </p>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="live-proxy-url" className="label-base">
+              Proxy URL (Opsional)
+            </label>
+            <input
+              id="live-proxy-url"
+              type="text"
+              disabled={disabled || isSessionActive || busyAction === "start"}
+              value={proxyUrl}
+              onChange={(e) => onProxyUrlChange(e.target.value)}
+              placeholder="http://user:pass@host:port"
+              className="input-base font-mono text-xs"
+            />
+            <p className="helper-text">
+              Kosongkan untuk IP server langsung (HTTP/HTTPS &amp; SOCKS5).
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="live-fb-lang" className="label-base">
+              Bahasa Facebook (ID / EN)
+            </label>
+            <div className="relative">
+              <Globe
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+                strokeWidth={1.65}
+              />
+              <select
+                id="live-fb-lang"
+                disabled={disabled || isSessionActive || busyAction === "start"}
+                value={fbLanguage}
+                onChange={(e) =>
+                  onFbLanguageChange(e.target.value as AccountLanguage)
+                }
+                className="input-base pl-10"
+              >
+                <option value="id">ID — Bahasa Indonesia</option>
+                <option value="en">EN — English</option>
+              </select>
+            </div>
+            <p className="helper-text">
+              Samakan dengan bahasa akun agar worker mengenali tombol.
+            </p>
+          </div>
         </div>
       </div>
 
       {!isSessionActive ? (
-        <div className="flex flex-col gap-3 border-t border-zinc-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-zinc-500">
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <p className="text-xs leading-relaxed text-zinc-500">
             Email &amp; sandi diketik langsung ke browser Facebook tanpa disimpan server.
           </p>
           <button
@@ -544,20 +546,22 @@ export function LiveLoginPanel({
             className="btn-primary w-full shrink-0 sm:w-auto"
           >
             {busyAction === "start" ? (
-              <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+              <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.65} />
             ) : (
-              <MonitorPlay className="h-4 w-4 text-white" strokeWidth={1.75} />
+              <MonitorPlay className="h-4 w-4 text-white" strokeWidth={1.65} />
             )}
             <span>Buka Layar Login</span>
           </button>
         </div>
       ) : (
-        <div className="space-y-4 border-t border-zinc-100 pt-4">
+        <div className="space-y-4 p-4 sm:p-5">
           {/* Interactive Live Screen */}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-zinc-500">
               <span>Ketuk kolom input di layar lalu ketik lewat bar kontrol.</span>
-              <span className="font-mono text-[11px]">1280×820</span>
+              <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                1280×820
+              </span>
             </div>
 
             <div className="relative mx-auto w-full max-w-[800px] overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100">
@@ -572,10 +576,10 @@ export function LiveLoginPanel({
                   className="block h-auto w-full cursor-pointer select-none"
                 />
               ) : (
-                <div className="flex aspect-[1280/820] w-full flex-col items-center justify-center gap-2.5 bg-zinc-100 p-6 text-center">
+                <div className="flex aspect-[1280/820] w-full flex-col items-center justify-center gap-2.5 bg-[#f8f8f8] p-6 text-center">
                   <Loader2
                     className="h-6 w-6 animate-spin text-zinc-900"
-                    strokeWidth={1.75}
+                    strokeWidth={1.65}
                   />
                   <div className="text-sm font-medium text-zinc-900">
                     Menyiapkan Browser...
@@ -602,8 +606,8 @@ export function LiveLoginPanel({
             </div>
           </div>
 
-          {/* Mobile-Friendly Control Bar */}
-          <div className="mx-auto w-full max-w-[800px] space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+          {/* Mobile-Friendly Control Bar (Flat, No Nested Card) */}
+          <div className="mx-auto w-full max-w-[800px] space-y-3 border-t border-zinc-100 pt-4">
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
                 <input
@@ -638,9 +642,9 @@ export function LiveLoginPanel({
                   className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
                 >
                   {maskInput ? (
-                    <Eye className="h-4 w-4" strokeWidth={1.75} />
+                    <Eye className="h-4 w-4" strokeWidth={1.65} />
                   ) : (
-                    <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+                    <EyeOff className="h-4 w-4" strokeWidth={1.65} />
                   )}
                 </button>
               </div>
@@ -651,7 +655,7 @@ export function LiveLoginPanel({
                 disabled={!inputText || (busyAction !== null && busyAction !== "click")}
                 className="btn-primary sm:w-auto"
               >
-                <Keyboard className="h-4 w-4 text-white" strokeWidth={1.75} />
+                <Keyboard className="h-4 w-4 text-white" strokeWidth={1.65} />
                 <span>Ketik</span>
               </button>
             </div>
@@ -665,7 +669,7 @@ export function LiveLoginPanel({
                 disabled={busyAction !== null && busyAction !== "click"}
                 className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
               >
-                <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Enter</span>
               </button>
 
@@ -680,7 +684,7 @@ export function LiveLoginPanel({
                 disabled={busyAction !== null && busyAction !== "click"}
                 className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
               >
-                <Delete className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Delete className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Hapus</span>
               </button>
 
@@ -695,7 +699,7 @@ export function LiveLoginPanel({
                 disabled={busyAction !== null && busyAction !== "click"}
                 className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
               >
-                <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Atas</span>
               </button>
 
@@ -710,7 +714,7 @@ export function LiveLoginPanel({
                 disabled={busyAction !== null && busyAction !== "click"}
                 className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
               >
-                <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Bawah</span>
               </button>
 
@@ -720,7 +724,7 @@ export function LiveLoginPanel({
                 disabled={busyAction !== null && busyAction !== "click"}
                 className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs"
               >
-                <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <RotateCw className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Reload</span>
               </button>
 
@@ -732,9 +736,9 @@ export function LiveLoginPanel({
                   void sendAction("force_save", { type: "force_save" })
                 }
                 disabled={busyAction !== null && busyAction !== "click"}
-                className="btn-secondary !rounded-lg !border-zinc-950 !px-2.5 !py-1.5 text-xs font-semibold text-zinc-950"
+                className="btn-secondary !rounded-lg !border-[#0a0a0a] !px-2.5 !py-1.5 text-xs font-semibold text-[#0a0a0a]"
               >
-                <Save className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Save className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Simpan Manual</span>
               </button>
 
@@ -744,7 +748,7 @@ export function LiveLoginPanel({
                 disabled={busyAction === "stop"}
                 className="btn-secondary !rounded-lg !px-2.5 !py-1.5 text-xs text-zinc-600"
               >
-                <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <XCircle className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Tutup</span>
               </button>
             </div>

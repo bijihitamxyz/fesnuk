@@ -233,12 +233,12 @@ export default function RulesFilterPage() {
   });
 
   return (
-    <div className="space-y-4 sm:space-y-5">
+    <div className="space-y-5">
       <header>
-        <h1 className="text-lg font-semibold tracking-tight text-zinc-950 sm:text-xl">
+        <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">
           Aturan &amp; Filter
         </h1>
-        <p className="mt-0.5 text-xs text-zinc-500 sm:text-sm">
+        <p className="mt-0.5 text-xs text-zinc-500">
           Atur pola gelombang acak, peluang komentar AI, blacklist kata kunci, dan alert Telegram.
         </p>
       </header>
@@ -247,38 +247,38 @@ export default function RulesFilterPage() {
         <div
           className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
             feedback.type === "ok"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800"
+              ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-800"
+              : "border-rose-200/80 bg-rose-50/70 text-rose-800"
           }`}
         >
           {feedback.type === "ok" ? (
             <CheckCircle2
               className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           ) : (
             <AlertCircle
               className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           )}
           <span>{feedback.text}</span>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-4 sm:space-y-5">
+      <form onSubmit={handleSave} className="space-y-5">
         {/* Pengaturan Gelombang Acak */}
-        <section className="card-surface space-y-4 p-4 sm:p-6">
+        <section className="card-surface space-y-5 p-4 sm:p-5">
           <div className="flex items-start gap-2.5">
             <Activity
-              className="mt-0.5 h-4 w-4 shrink-0 text-zinc-900"
-              strokeWidth={1.75}
+              className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
+              strokeWidth={1.65}
             />
             <div>
               <h2 className="text-sm font-semibold text-zinc-950">
                 Pola Gelombang Acak
               </h2>
-              <p className="text-xs text-zinc-500">
+              <p className="mt-0.5 text-xs text-zinc-500">
                 Target aksi, jeda antar-aksi, dan cooldown diacak alami di tiap gelombang.
               </p>
             </div>
@@ -303,7 +303,7 @@ export default function RulesFilterPage() {
                     disabled={loading}
                     value={burstLikesMin}
                     onChange={(e) => setBurstLikesMin(Number(e.target.value))}
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -321,7 +321,7 @@ export default function RulesFilterPage() {
                     disabled={loading}
                     value={burstLikesMax}
                     onChange={(e) => setBurstLikesMax(Number(e.target.value))}
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
               </div>
@@ -349,7 +349,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setBurstCommentsMin(Number(e.target.value))
                     }
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -369,7 +369,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setBurstCommentsMax(Number(e.target.value))
                     }
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
               </div>
@@ -397,7 +397,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setActionDelayMinSec(Number(e.target.value))
                     }
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -417,7 +417,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setActionDelayMaxSec(Number(e.target.value))
                     }
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
               </div>
@@ -445,7 +445,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setCooldownMinMinutes(Number(e.target.value))
                     }
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -465,7 +465,7 @@ export default function RulesFilterPage() {
                     onChange={(e) =>
                       setCooldownMaxMinutes(Number(e.target.value))
                     }
-                    className="input-base tabular-nums"
+                    className="input-base font-mono tabular-nums"
                   />
                 </div>
               </div>
@@ -473,10 +473,10 @@ export default function RulesFilterPage() {
           </div>
 
           {rhythmRisk.isTooFast && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            <div className="flex items-start gap-2.5 rounded-xl bg-amber-50/70 p-3.5 text-xs text-amber-900">
               <AlertTriangle
                 className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
-                strokeWidth={1.75}
+                strokeWidth={1.65}
               />
               <div className="space-y-1">
                 <p className="font-semibold">
@@ -496,19 +496,23 @@ export default function RulesFilterPage() {
         </section>
 
         {/* Peluang Komentar AI */}
-        <section className="card-surface space-y-3 p-4 sm:p-6">
+        <section className="card-surface space-y-3.5 p-4 sm:p-5">
           <div>
             <h2 className="text-sm font-semibold text-zinc-950">
               Peluang Komentar AI
             </h2>
-            <p className="text-xs text-zinc-500">
+            <p className="mt-0.5 text-xs text-zinc-500">
               Seberapa sering postingan yang disukai juga dikomentari AI (0% untuk mode Like saja).
             </p>
           </div>
 
           <div className="max-w-md">
             <label htmlFor="comment-prob" className="label-base">
-              Probabilitas Komentar ({commentProbability}%)
+              Probabilitas Komentar (
+              <span className="font-mono tabular-nums">
+                {commentProbability}%
+              </span>
+              )
             </label>
             <div className="flex items-center gap-3">
               <input
@@ -522,7 +526,7 @@ export default function RulesFilterPage() {
                 onChange={(e) =>
                   setCommentProbability(Number(e.target.value))
                 }
-                className="h-2 w-full cursor-pointer accent-zinc-950"
+                className="h-1.5 w-full cursor-pointer accent-[#0a0a0a]"
               />
               <input
                 type="number"
@@ -533,19 +537,19 @@ export default function RulesFilterPage() {
                 onChange={(e) =>
                   setCommentProbability(Number(e.target.value))
                 }
-                className="input-base !w-20 text-center tabular-nums"
+                className="input-base !w-20 text-center font-mono tabular-nums"
               />
             </div>
           </div>
         </section>
 
         {/* Blacklist Keywords */}
-        <section className="card-surface space-y-3.5 p-4 sm:p-6">
+        <section className="card-surface space-y-3.5 p-4 sm:p-5">
           <div>
             <h2 className="text-sm font-semibold text-zinc-950">
               Kata Kunci Blacklist
             </h2>
-            <p className="text-xs text-zinc-500">
+            <p className="mt-0.5 text-xs text-zinc-500">
               Postingan dengan kata kunci ini otomatis dilewati selain iklan/bersponsor.
             </p>
           </div>
@@ -571,7 +575,7 @@ export default function RulesFilterPage() {
               disabled={loading || !newKeyword.trim()}
               className="btn-secondary shrink-0"
             >
-              <Plus className="h-4 w-4 text-zinc-700" strokeWidth={1.75} />
+              <Plus className="h-4 w-4 text-zinc-600" strokeWidth={1.65} />
               <span>Tambah</span>
             </button>
           </div>
@@ -594,7 +598,7 @@ export default function RulesFilterPage() {
                     className="rounded-full p-0.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-zinc-900"
                     aria-label={`Hapus ${kw}`}
                   >
-                    <X className="h-3 w-3" strokeWidth={2} />
+                    <X className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                 </span>
               ))
@@ -603,18 +607,18 @@ export default function RulesFilterPage() {
         </section>
 
         {/* Telegram Alert */}
-        <section className="card-surface space-y-4 p-4 sm:p-6">
+        <section className="card-surface space-y-4 p-4 sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
               <Bell
-                className="mt-0.5 h-4 w-4 shrink-0 text-zinc-900"
-                strokeWidth={1.75}
+                className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
+                strokeWidth={1.65}
               />
               <div>
                 <h2 className="text-sm font-semibold text-zinc-950">
                   Alert Telegram (Opsional)
                 </h2>
-                <p className="text-xs text-zinc-500">
+                <p className="mt-0.5 text-xs text-zinc-500">
                   Kirim peringatan instan bila akun terdeteksi Checkpoint atau logout.
                 </p>
               </div>
@@ -627,9 +631,9 @@ export default function RulesFilterPage() {
               className="btn-secondary self-start text-xs sm:self-auto"
             >
               {testingTg ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.65} />
               ) : (
-                <Send className="h-3.5 w-3.5 text-zinc-700" strokeWidth={1.75} />
+                <Send className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.65} />
               )}
               <span>{testingTg ? "Mengirim..." : "Uji Telegram"}</span>
             </button>
@@ -702,12 +706,12 @@ export default function RulesFilterPage() {
           >
             {saving ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.75} />
+                <Loader2 className="h-4 w-4 animate-spin text-white" strokeWidth={1.65} />
                 <span>Menyimpan...</span>
               </>
             ) : (
               <>
-                <Save className="h-4 w-4 text-white" strokeWidth={1.75} />
+                <Save className="h-4 w-4 text-white" strokeWidth={1.65} />
                 <span>Simpan Aturan</span>
               </>
             )}
