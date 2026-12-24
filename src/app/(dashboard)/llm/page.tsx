@@ -342,8 +342,8 @@ export default function LlmSettingsPage() {
 
       <form onSubmit={handleSave} className="space-y-5">
         {/* Primary LLM Card */}
-        <section className="card-surface space-y-5 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div>
               <h2 className="text-sm font-semibold text-zinc-950">
                 Provider AI Utama
@@ -371,7 +371,8 @@ export default function LlmSettingsPage() {
             </button>
           </div>
 
-          {primaryTestResult && (
+          <div className="space-y-4 p-4 sm:p-5">
+            {primaryTestResult && (
             <div
               className={`rounded-xl px-3.5 py-3 text-xs ${
                 primaryTestResult.ok
@@ -593,7 +594,9 @@ export default function LlmSettingsPage() {
             </div>
           )}
 
-          <div className="border-t border-zinc-100 pt-4">
+          </div>
+
+          <div className="p-4 sm:p-5">
             <label htmlFor="llm-prompt" className="label-base">
               System Prompt (Gaya Komentar)
             </label>
@@ -613,8 +616,8 @@ export default function LlmSettingsPage() {
         </section>
 
         {/* Fallback Strategy & Backup Provider (Flat Card, Hairline Divider) */}
-        <section className="card-surface space-y-5 p-4 sm:p-5">
-          <div>
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-zinc-950">
               Strategi Fallback
             </h2>
@@ -623,7 +626,7 @@ export default function LlmSettingsPage() {
             </p>
           </div>
 
-          <div>
+          <div className="p-4 sm:p-5">
             <label htmlFor="fallback-action" className="label-base">
               Tindakan Saat AI Utama Gagal
             </label>
@@ -649,7 +652,7 @@ export default function LlmSettingsPage() {
           </div>
 
           {fallbackAction === "use_fallback_provider" && (
-            <div className="space-y-4 border-t border-zinc-100 pt-5">
+            <div className="space-y-4 p-4 sm:p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="text-xs font-semibold text-zinc-900">
                   Provider Cadangan (Fallback)

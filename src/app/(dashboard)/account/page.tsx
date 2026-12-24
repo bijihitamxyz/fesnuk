@@ -32,6 +32,68 @@ interface SafeAccountDto {
 
 type SessionTab = "live" | "manual";
 
+function summarizeAccountError(raw: string): {
+  summary: string;
+  hasDetail: boolean;
+  formattedDetail: string;
+} {
+  const trimmed = raw.trim();
+  const singleLine = trimmed.replace(/\s+/g, " ");
+  let summary = singleLine;
+  let formattedDetail = trimmed;
+  let extractedFromJson = false;
+
+  const jsonStart = trimmed.indexOf("{");
+  if (jsonStart >= 0) {
+    const prefix = trimmed.slice(0, jsonStart).replace(/[:\s-]+$/, "").trim();
+    const jsonPart = trimmed.slice(jsonStart);
+    try {
+      const parsed = JSON.parse(jsonPart) as Record<string, unknown>;
+      formattedDetail = prefix
+        ? `${prefix}\n${JSON.stringify(parsed, null, 2)}`
+        : JSON.stringify(parsed, null, 2);
+      const errObj =
+        parsed && typeof parsed.error === "object" && parsed.error !== null
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const msgCandidate =
+        (errObj && typeof errObj.message === "string" && errObj.message) ||
+        (typeof parsed.message === "string" && parsed.message) ||
+        (typeof parsed.error === "string" && parsed.error) ||
+        "";
+      if (msgCandidate.trim()) {
+        const cleanMsg = msgCandidate.replace(/\s+/g, " ").trim();
+        summary = prefix ? `${prefix}: ${cleanMsg}` : cleanMsg;
+        extractedFromJson = true;
+      } else if (prefix) {
+        summary = `${prefix} (lihat detail)`;
+        extractedFromJson = true;
+      }
+    } catch {
+      if (prefix) {
+        summary = `${prefix} (lihat detail)`;
+        extractedFromJson = true;
+      }
+    }
+  }
+
+  const MAX_LEN = 84;
+  const truncated = summary.length > MAX_LEN;
+  if (truncated) {
+    summary = `${summary.slice(0, MAX_LEN - 1).trimEnd()}…`;
+  }
+
+  return {
+    summary,
+    hasDetail:
+      extractedFromJson ||
+      truncated ||
+      trimmed.includes("\n") ||
+      trimmed.length > MAX_LEN,
+    formattedDetail,
+  };
+}
+
 export default function AccountSessionPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<SessionTab>("live");
@@ -43,6 +105,7 @@ export default function AccountSessionPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [showErrorDetail, setShowErrorDetail] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "err";
     text: string;
@@ -221,11 +284,32 @@ export default function AccountSessionPage() {
             <p className="text-xs leading-relaxed text-zinc-500">
               Raw cookies terenkripsi di database dan tidak dikirim ulang ke browser.
             </p>
-            {account.lastError && (
-              <p className="pt-0.5 text-xs font-medium text-rose-700">
-                Catatan terakhir: {account.lastError}
-              </p>
-            )}
+            {account.lastError && (() => {
+              const errInfo = summarizeAccountError(account.lastError);
+              return (
+                <div className="pt-1 text-xs text-rose-700">
+                  <div className="flex items-baseline gap-2">
+                    <p className="min-w-0 truncate font-medium">
+                      Catatan terakhir: {errInfo.summary}
+                    </p>
+                    {errInfo.hasDetail && (
+                      <button
+                        type="button"
+                        onClick={() => setShowErrorDetail((prev) => !prev)}
+                        className="shrink-0 text-[11px] font-medium text-rose-800 underline decoration-rose-300 underline-offset-2 hover:text-rose-950"
+                      >
+                        {showErrorDetail ? "Tutup" : "Detail"}
+                      </button>
+                    )}
+                  </div>
+                  {showErrorDetail && (
+                    <pre className="mt-2 max-h-44 overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-rose-50/70 px-3 py-2 font-mono text-[11px] leading-relaxed text-rose-800">
+                      {errInfo.formattedDetail}
+                    </pre>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">

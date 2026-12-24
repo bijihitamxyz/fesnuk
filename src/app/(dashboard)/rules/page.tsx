@@ -268,8 +268,8 @@ export default function RulesFilterPage() {
 
       <form onSubmit={handleSave} className="space-y-5">
         {/* Pengaturan Gelombang Acak */}
-        <section className="card-surface space-y-5 p-4 sm:p-5">
-          <div className="flex items-start gap-2.5">
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="flex items-start gap-2.5 p-4 sm:p-5">
             <Activity
               className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
               strokeWidth={1.65}
@@ -284,7 +284,8 @@ export default function RulesFilterPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-4 p-4 sm:p-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <span className="label-base">Like per Gelombang (Min – Max)</span>
               <div className="grid grid-cols-2 gap-2.5">
@@ -488,25 +489,32 @@ export default function RulesFilterPage() {
                   ))}
                 </ul>
                 <p className="text-[11px] text-amber-700">
-                  Tetap bisa disimpan, namun disarankan jeda minimal 8 detik dan istirahat minimal 2 menit.
+                  Tetap bisa disimpan, namun disarankan jeda minimal{" "}
+                  <span className="font-mono tabular-nums">8</span> detik dan
+                  istirahat minimal{" "}
+                  <span className="font-mono tabular-nums">2</span> menit.
                 </p>
               </div>
             </div>
           )}
+          </div>
         </section>
 
         {/* Peluang Komentar AI */}
-        <section className="card-surface space-y-3.5 p-4 sm:p-5">
-          <div>
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-zinc-950">
               Peluang Komentar AI
             </h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Seberapa sering postingan yang disukai juga dikomentari AI (0% untuk mode Like saja).
+              Seberapa sering postingan yang disukai juga dikomentari AI (
+              <span className="font-mono tabular-nums">0%</span> untuk mode Like
+              saja).
             </p>
           </div>
 
-          <div className="max-w-md">
+          <div className="p-4 sm:p-5">
+            <div className="max-w-md">
             <label htmlFor="comment-prob" className="label-base">
               Probabilitas Komentar (
               <span className="font-mono tabular-nums">
@@ -540,12 +548,13 @@ export default function RulesFilterPage() {
                 className="input-base !w-20 text-center font-mono tabular-nums"
               />
             </div>
+            </div>
           </div>
         </section>
 
         {/* Blacklist Keywords */}
-        <section className="card-surface space-y-3.5 p-4 sm:p-5">
-          <div>
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-zinc-950">
               Kata Kunci Blacklist
             </h2>
@@ -554,7 +563,8 @@ export default function RulesFilterPage() {
             </p>
           </div>
 
-          <div className="flex gap-2">
+          <div className="space-y-3.5 p-4 sm:p-5">
+            <div className="flex gap-2">
             <input
               type="text"
               disabled={loading}
@@ -604,11 +614,12 @@ export default function RulesFilterPage() {
               ))
             )}
           </div>
+          </div>
         </section>
 
         {/* Telegram Alert */}
-        <section className="card-surface space-y-4 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div className="flex items-start gap-2.5">
               <Bell
                 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
@@ -639,7 +650,7 @@ export default function RulesFilterPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label htmlFor="tg-token" className="label-base !mb-0">

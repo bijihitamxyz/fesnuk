@@ -52,14 +52,18 @@ export function ScreenshotModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/55 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl overflow-hidden rounded-2xl border border-zinc-200 bg-white"
+        className="w-full max-w-4xl overflow-hidden rounded-t-2xl border border-zinc-200 bg-white sm:rounded-2xl"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5 sm:py-3.5">
+        <div className="flex justify-center pt-2.5 sm:hidden">
+          <span className="h-1 w-9 rounded-full bg-zinc-200" />
+        </div>
+        <div className="flex items-center justify-between gap-3 border-b border-zinc-100 px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-zinc-950">
               Preview Screenshot

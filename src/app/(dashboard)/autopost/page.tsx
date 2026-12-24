@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -108,6 +109,81 @@ function formatCountdownLabel(
   return `${targetClock} (±${durationLabel})`;
 }
 
+function looksLikeTextOnlyModel(modelName: string): boolean {
+  const trimmed = modelName.trim();
+  if (!trimmed) return false;
+  const hasTextCue = /(qwen|llama|deepseek|claude|-flash-free)/i.test(trimmed);
+  if (!hasTextCue) return false;
+  const hasImageCue =
+    /(image|img|flux|dall|imagen|sdxl|stable-diffusion|midjourney|ideogram|recraft|seedream|kolors|cogview|kandinsky|photo|gambar)/i.test(
+      trimmed
+    );
+  return !hasImageCue;
+}
+
+function summarizeAutoPostError(raw: string): {
+  summary: string;
+  hasDetail: boolean;
+  formattedDetail: string;
+} {
+  const trimmed = raw.trim();
+  const singleLine = trimmed.replace(/\s+/g, " ");
+  let summary = singleLine;
+  let formattedDetail = trimmed;
+  let extractedFromJson = false;
+
+  const jsonStart = trimmed.indexOf("{");
+  if (jsonStart >= 0) {
+    const prefix = trimmed.slice(0, jsonStart).replace(/[:\s-]+$/, "").trim();
+    const jsonPart = trimmed.slice(jsonStart);
+    try {
+      const parsed = JSON.parse(jsonPart) as Record<string, unknown>;
+      formattedDetail = prefix
+        ? `${prefix}\n${JSON.stringify(parsed, null, 2)}`
+        : JSON.stringify(parsed, null, 2);
+
+      const errObj =
+        parsed && typeof parsed.error === "object" && parsed.error !== null
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const msgCandidate =
+        (errObj && typeof errObj.message === "string" && errObj.message) ||
+        (typeof parsed.message === "string" && parsed.message) ||
+        (typeof parsed.detail === "string" && parsed.detail) ||
+        (typeof parsed.error === "string" && parsed.error) ||
+        "";
+
+      if (msgCandidate.trim()) {
+        const cleanMsg = msgCandidate.replace(/\s+/g, " ").trim();
+        summary = prefix ? `${prefix}: ${cleanMsg}` : cleanMsg;
+        extractedFromJson = true;
+      } else if (prefix) {
+        summary = `${prefix} (respons error API)`;
+        extractedFromJson = true;
+      }
+    } catch {
+      if (prefix) {
+        summary = `${prefix} (detail error tersedia)`;
+        extractedFromJson = true;
+      }
+    }
+  }
+
+  const MAX_SUMMARY = 92;
+  const truncated = summary.length > MAX_SUMMARY;
+  if (truncated) {
+    summary = `${summary.slice(0, MAX_SUMMARY - 1).trimEnd()}…`;
+  }
+
+  const hasDetail =
+    extractedFromJson ||
+    truncated ||
+    trimmed.includes("\n") ||
+    trimmed.length > MAX_SUMMARY;
+
+  return { summary, hasDetail, formattedDetail };
+}
+
 export default function AutoPostPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -152,6 +228,9 @@ export default function AutoPostPage() {
   const [previewItem, setPreviewItem] = useState<AutoPostHistoryRow | null>(
     null
   );
+  const [expandedErrorIds, setExpandedErrorIds] = useState<
+    Record<number, boolean>
+  >({});
   const [feedback, setFeedback] = useState<{
     type: "ok" | "err";
     text: string;
@@ -1069,6 +1148,24 @@ export default function AutoPostPage() {
                   autoComplete="off"
                 />
 
+                {looksLikeTextOnlyModel(imageModel) && (
+                  <div className="flex items-start gap-2 rounded-xl bg-amber-50/70 px-3 py-2 text-xs leading-relaxed text-amber-800">
+                    <AlertTriangle
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600"
+                      strokeWidth={1.65}
+                    />
+                    <span>
+                      Model{" "}
+                      <span className="font-mono font-medium">
+                        {imageModel.trim()}
+                      </span>{" "}
+                      tampak seperti model teks, bukan generator gambar. Tetap
+                      bisa disimpan, namun pastikan endpoint mendukung pembuatan
+                      gambar untuk model ini.
+                    </span>
+                  </div>
+                )}
+
                 {allFetchedModels.length > 0 && (
                   <>
                     <datalist id="autopost-image-model-options">
@@ -1367,11 +1464,42 @@ export default function AutoPostPage() {
                         </p>
                       )}
 
-                      {item.errorMessage && (
-                        <p className="rounded-lg bg-rose-50/70 px-2.5 py-1.5 text-[11px] leading-snug text-rose-700">
-                          {item.errorMessage}
-                        </p>
-                      )}
+                      {item.errorMessage && (() => {
+                        const errInfo = summarizeAutoPostError(
+                          item.errorMessage
+                        );
+                        const isExpanded = Boolean(expandedErrorIds[item.id]);
+
+                        return (
+                          <div className="rounded-lg bg-rose-50/70 px-2.5 py-1.5 text-[11px] text-rose-700">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="min-w-0 truncate leading-snug">
+                                {errInfo.summary}
+                              </p>
+                              {errInfo.hasDetail && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedErrorIds((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id],
+                                    }))
+                                  }
+                                  className="shrink-0 font-medium text-rose-800 underline decoration-rose-300 underline-offset-2 hover:text-rose-950"
+                                >
+                                  {isExpanded ? "Tutup" : "Detail"}
+                                </button>
+                              )}
+                            </div>
+
+                            {isExpanded && (
+                              <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-all border-t border-rose-200/70 pt-2 font-mono text-[10.5px] leading-relaxed text-rose-800">
+                                {errInfo.formattedDetail}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </li>
