@@ -82,6 +82,8 @@ export interface RuntimeLlmConfig {
   temperature: number;
 }
 
+export type DetectedPostLanguage = "en" | "id" | "auto";
+
 export type GenerateCommentResult =
   | {
       status: "COMMENT";
@@ -90,6 +92,7 @@ export type GenerateCommentResult =
       model: string;
       usedFallback: boolean;
       warning?: string;
+      detectedLang?: DetectedPostLanguage;
     }
   | {
       status: "LIKE_ONLY";
@@ -237,13 +240,241 @@ async function requestGeminiRaw(
   return rawText;
 }
 
+const FB_UI_EXACT_NOISE_RE =
+  /^(?:like|suka|love|haha|wow|sad|angry|care|comment|comments|komentar|komentari|share|shares|bagikan|send|kirim|follow|following|ikuti|mengikuti|see more|lihat selengkapnya|lihat lainnya|see translation|lihat terjemahan|see original|lihat yang asli|rate this translation|beri nilai terjemahan ini|hide translation|sembunyikan terjemahan|all reactions:?|semua tanggapan:?|most relevant|paling relevan|top comments|komentar teratas|write a comment(?:\.\.\.|…)?|tulis komentar(?:\.\.\.|…)?|sponsored|bersponsor|suggested for you|disarankan untuk anda|original audio|audio asli)$/i;
+
+const FB_UI_MULTI_ACTION_TOKEN_RE =
+  /\b(?:like|suka|comment|comments|komentari|komentar|share|shares|bagikan|send|kirim|follow|following|ikuti|mengikuti|see\s+more|lihat\s+selengkapnya|lihat\s+lainnya|see\s+translation|lihat\s+terjemahan|see\s+original|lihat\s+yang\s+asli)\b/gi;
+
+const FB_UI_COUNT_TOKEN_RE =
+  /\b\d+(?:[.,]\d+)?\s*(?:[kmb]|rb|ribu|jt|juta)?\+?\s*(?:likes?|suka|comments?|komentar|shares?|bagikan|kali\s+dibagikan|views?|tayangan|ditonton|reactions?|tanggapan|plays?)\b/gi;
+
+const FB_UI_PURE_NUMBER_RE =
+  /^\d+(?:[.,]\d+)?\s*(?:[kmb]|rb|ribu|jt|juta)?\+?$/i;
+
+const FB_UI_TIMESTAMP_LINE_RE =
+  /^(?:just\s+now|baru\s+saja|yesterday(?:\s+at\s+\d{1,2}[:.]\d{2}(?:\s*[ap]m)?)?|kemarin(?:\s+pukul\s+\d{1,2}[:.]\d{2})?|\d{1,3}\s*(?:s|m|h|d|w|y|sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|day|days|wk|wks|week|weeks|mo|mos|month|months|yr|yrs|year|years|dtk|detik|mnt|menit|jam|hr|hari|mgg|minggu|bln|bulan|thn|tahun)(?:\s+(?:ago|yang\s+lalu))?|\d{1,2}\s+(?:jan|feb|mar|apr|may|mei|jun|jul|aug|agu|agt|sep|oct|okt|nov|dec|des)[a-z]*(?:\s+\d{4})?(?:\s+(?:at|pukul)\s+\d{1,2}[:.]\d{2}(?:\s*[ap]m)?)?|(?:jan|feb|mar|apr|may|mei|jun|jul|aug|agu|agt|sep|oct|okt|nov|dec|des)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?(?:\s+(?:at|pukul)\s+\d{1,2}[:.]\d{2}(?:\s*[ap]m)?)?|\d{1,2}[:.]\d{2}(?:\s*[ap]m)?)$/i;
+
+const FB_UI_LEADING_TIMESTAMP_RE =
+  /^(?:just\s+now|baru\s+saja|\d{1,3}\s*(?:s|m|h|d|w|y|mins?|hrs?|days?|wks?|yrs?|mnt|menit|jam|hr|hari|mgg|minggu|bln|bulan|thn|tahun)(?:\s+(?:ago|yang\s+lalu))?)\s*[·•]\s*/i;
+
+const EN_COMMON_WORDS = new Set([
+  "the", "be", "to", "of", "and", "in", "that", "have", "has", "had",
+  "for", "not", "with", "you", "your", "yours", "this", "these", "those",
+  "but", "his", "her", "hers", "she", "he", "they", "them", "their", "theirs",
+  "we", "our", "ours", "my", "mine", "it", "its", "from", "by", "about",
+  "into", "through", "during", "before", "after", "above", "below", "between",
+  "under", "again", "then", "once", "here", "there", "when", "where", "why",
+  "how", "all", "both", "each", "few", "more", "most", "other", "some", "such",
+  "only", "own", "same", "than", "too", "very", "can", "could", "will", "would",
+  "shall", "should", "may", "might", "must", "just", "now", "also", "because",
+  "while", "if", "or", "as", "at", "on", "up", "out", "off", "over", "are",
+  "was", "were", "is", "am", "been", "being", "do", "does", "did", "doing",
+  "done", "get", "got", "getting", "make", "made", "making", "know", "knew",
+  "known", "think", "thought", "take", "took", "taking", "come", "came",
+  "coming", "want", "wanted", "look", "looking", "use", "used", "using",
+  "find", "found", "give", "gave", "tell", "told", "work", "working", "worked",
+  "try", "tried", "trying", "ask", "need", "needed", "feel", "feeling", "felt",
+  "leave", "left", "keep", "let", "seem", "help", "talk", "talking", "show",
+  "hear", "heard", "believe", "bring", "happen", "happened", "write", "written",
+  "remember", "love", "loved", "loving", "wait", "waiting", "stay", "going",
+  "good", "great", "best", "better", "new", "first", "last", "long", "little",
+  "big", "old", "right", "different", "small", "next", "early", "important",
+  "bad", "able", "happy", "nice", "awesome", "amazing", "beautiful", "wonderful",
+  "today", "tomorrow", "yesterday", "morning", "evening", "tonight", "night",
+  "week", "month", "year", "day", "days", "time", "people", "life", "world",
+  "way", "thing", "things", "friends", "friend", "family", "home", "house",
+  "coffee", "thanks", "thank", "please", "sorry", "really", "actually",
+  "always", "never", "still", "already", "finally", "ever", "much", "many",
+  "every", "everyone", "everything", "someone", "something", "nothing",
+  "anyone", "anything", "what", "which", "who", "whose", "soon", "so",
+  "i'm", "i've", "i'll", "i'd", "you're", "you've", "you'll", "you'd",
+  "he's", "she's", "it's", "we're", "we've", "we'll", "they're", "they've",
+  "they'll", "that's", "there's", "here's", "what's", "who's", "let's",
+  "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't",
+  "won't", "wouldn't", "can't", "couldn't", "shouldn't", "haven't", "hasn't",
+  "hadn't", "ain't", "gonna", "wanna", "gotta", "y'all",
+]);
+
+const ID_COMMON_WORDS = new Set([
+  "yang", "yg", "dan", "di", "ke", "dari", "untuk", "utk", "dengan", "dgn",
+  "pada", "ini", "itu", "tidak", "tdk", "tak", "bukan", "bisa", "ada",
+  "sudah", "udah", "udh", "belum", "blm", "masih", "lagi", "lg", "juga", "jg",
+  "sama", "kalau", "kalo", "kl", "tapi", "tp", "tetapi", "namun", "karena",
+  "karna", "krn", "saya", "aku", "gw", "gue", "kamu", "km", "lu", "loe",
+  "anda", "kita", "kami", "mereka", "dia", "nya", "semua", "banyak", "baru",
+  "mau", "harus", "jadi", "jd", "buat", "hanya", "cuma", "cuman", "saja", "aja",
+  "banget", "bgt", "gak", "ga", "gk", "nggak", "ngga", "enggak", "engga",
+  "dong", "sih", "deh", "nih", "tuh", "kok", "yuk", "emang", "emg", "memang",
+  "kayak", "kaya", "kyk", "gimana", "bagaimana", "kenapa", "knp", "apa",
+  "siapa", "kapan", "dimana", "sekarang", "skrg", "dulu", "nanti", "selalu",
+  "pernah", "sampai", "sampe", "biar", "malah", "padahal", "apalagi", "seperti",
+  "oleh", "atau", "agar", "supaya", "sehingga", "meski", "meskipun", "walaupun",
+  "mungkin", "pasti", "tentu", "cukup", "sangat", "terlalu", "lebih", "paling",
+  "sendiri", "bersama", "tentang", "antara", "setelah", "sebelum", "selama",
+  "ketika", "saat", "saatnya", "waktu", "hari", "pagi", "siang", "sore",
+  "malam", "malem", "besok", "kemarin", "minggu", "bulan", "tahun", "semoga",
+  "selamat", "makasih", "terima", "kasih", "terimakasih", "alhamdulillah",
+  "masyaallah", "insyaallah", "semangat", "mantap", "mantul", "keren", "enak",
+  "seru", "santai", "ngopi", "kerja", "kerjaan", "makan", "minum", "jalan",
+  "pulang", "tidur", "bangun", "beli", "jual", "harga", "murah", "mahal",
+  "teman", "temen", "orang", "org", "rumah", "keluarga", "anak", "istri",
+  "suami", "ayah", "bapak", "ibu", "kakak", "adik", "mbak", "abang",
+  "akhirnya", "sambil", "capek", "cape", "hujan", "panas", "dingin", "macet",
+  "lancar", "gampang", "susah", "ribet", "lumayan", "kocak", "lucu", "sedih",
+  "senang", "seneng", "bahagia", "syukur", "nikmat", "rezeki", "berkah",
+  "aamiin", "amin", "bagus", "baik", "bener", "beneran", "terus", "trus",
+  "jangan", "jgn", "punya", "sukses", "sehat", "wkwk", "wkwkwk",
+]);
+
+/**
+ * Strips common Facebook UI chrome (action buttons, translation links,
+ * follow badges, reaction/comment counters, and timestamps) from scraped post text.
+ */
+export function cleanPostTextForLlm(raw: string): string {
+  const normalized = raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "");
+
+  const keptLines: string[] = [];
+
+  for (const rawLine of normalized.split("\n")) {
+    let line = rawLine.trim();
+    if (!line) continue;
+
+    // Strip leading short timestamp + middle-dot separator (e.g., "2h · Hello...")
+    line = line.replace(FB_UI_LEADING_TIMESTAMP_RE, "").trim();
+
+    // Strip dot-separated follow/translation badges (e.g., "Author · Follow")
+    line = line
+      .replace(
+        /\s*[·•]\s*(?:follow|following|ikuti|mengikuti|see\s+translation|lihat\s+terjemahan|see\s+original|lihat\s+yang\s+asli)\b/gi,
+        ""
+      )
+      .trim();
+
+    // Strip trailing inline "See more" / "Lihat selengkapnya" / "See translation"
+    line = line
+      .replace(
+        /(?:…|\.\.\.)?\s*(?:see\s+more|lihat\s+selengkapnya|lihat\s+lainnya|see\s+translation|lihat\s+terjemahan|see\s+original|lihat\s+yang\s+asli|rate\s+this\s+translation|beri\s+nilai\s+terjemahan\s+ini)\s*$/gi,
+        ""
+      )
+      .trim();
+
+    // Strip trailing flattened action bar (e.g., "... Like Comment Share")
+    line = line
+      .replace(
+        /\s+(?:like|suka)\s+(?:comment|komentari|komentar)\s+(?:share|bagikan)\s*$/i,
+        ""
+      )
+      .trim();
+
+    // Trim dangling separator dots at line edges
+    line = line.replace(/^[·•\s]+|[·•\s]+$/g, "").trim();
+    if (!line) continue;
+
+    // Drop pure separators/punctuation
+    if (/^[·•|,\-–—._\s]+$/.test(line)) continue;
+
+    // Drop exact single UI label lines
+    if (FB_UI_EXACT_NOISE_RE.test(line)) continue;
+
+    // Drop pure reaction/counter numbers (e.g., "124", "1.2K", "3,5 rb")
+    if (FB_UI_PURE_NUMBER_RE.test(line)) continue;
+
+    // Drop standalone timestamps
+    if (FB_UI_TIMESTAMP_LINE_RE.test(line)) continue;
+
+    // Drop lines composed exclusively of reaction/comment/share counters (e.g., "15 comments · 3 shares")
+    const withoutCounts = line
+      .replace(FB_UI_COUNT_TOKEN_RE, "")
+      .replace(/[·•,|/\\\s]+/g, "");
+    if (!withoutCounts) continue;
+
+    // Drop lines composed exclusively of UI action tokens (e.g., "Like · Comment · Share")
+    const withoutActions = line
+      .replace(FB_UI_MULTI_ACTION_TOKEN_RE, "")
+      .replace(/[·•,|/\\\s]+/g, "");
+    if (!withoutActions) continue;
+
+    line = line.replace(/[ \t]{2,}/g, " ");
+    keptLines.push(line);
+  }
+
+  return keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * Detects whether cleaned post text is predominantly English, Indonesian, or ambiguous/other.
+ * Ignores URLs, numbers, and emojis.
+ */
+export function detectPostLanguage(text: string): DetectedPostLanguage {
+  const withoutUrls = text
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\bwww\.\S+/gi, " ");
+
+  // Guard against predominantly non-Latin scripts (Arabic, CJK, Cyrillic, Thai, etc.)
+  const allLetters = withoutUrls.match(/\p{L}/gu) ?? [];
+  if (allLetters.length === 0) {
+    return "auto";
+  }
+  const latinLetters = withoutUrls.match(/[a-zA-Z]/g) ?? [];
+  if (latinLetters.length / allLetters.length < 0.5) {
+    return "auto";
+  }
+
+  const normalized = withoutUrls
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'");
+
+  // Extract alphabetic words only (numbers and emojis are ignored)
+  const words = normalized.match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
+  if (words.length === 0) {
+    return "auto";
+  }
+
+  let enScore = 0;
+  let idScore = 0;
+
+  for (const word of words) {
+    if (EN_COMMON_WORDS.has(word)) {
+      enScore += 1;
+    } else if (ID_COMMON_WORDS.has(word)) {
+      idScore += 1;
+    }
+  }
+
+  if (enScore >= 2 && enScore >= idScore * 2 && enScore - idScore >= 2) {
+    return "en";
+  }
+  if (idScore >= 2 && idScore >= enScore * 2 && idScore - enScore >= 2) {
+    return "id";
+  }
+
+  return "auto";
+}
+
+export function buildCommentUserPrompt(
+  postText: string,
+  lang: DetectedPostLanguage = "auto"
+): string {
+  if (lang === "en") {
+    return `Post:\n"""\n${postText}\n"""\n\nTARGET LANGUAGE: ENGLISH ONLY. Reply in casual everyday English following the system instructions. Do NOT write Indonesian.`;
+  }
+  if (lang === "id") {
+    return `Post:\n"""\n${postText}\n"""\n\nTARGET LANGUAGE: INDONESIAN ONLY. Reply in casual everyday Indonesian following the system instructions.`;
+  }
+  return `Post:\n"""\n${postText}\n"""\n\nDetect the main language of the post above and reply in that exact language following the system instructions. Do NOT default to Indonesian if the post is written in English or another language.`;
+}
+
 async function callGeminiApi(
   config: RuntimeLlmConfig,
-  postText: string
+  postText: string,
+  lang: DetectedPostLanguage = "auto"
 ): Promise<string> {
   const rawText = await requestGeminiRaw(
     config,
-    `Berikut adalah teks postingan beranda Facebook teman:\n\n"""\n${postText}\n"""\n\nTuliskan 1 komentar singkat yang natural sesuai instruksi sistem:`
+    buildCommentUserPrompt(postText, lang)
   );
 
   const cleaned = cleanGeneratedComment(rawText);
@@ -330,11 +561,12 @@ async function requestOpenAiCompatibleRaw(
 
 async function callOpenAiCompatibleApi(
   config: RuntimeLlmConfig,
-  postText: string
+  postText: string,
+  lang: DetectedPostLanguage = "auto"
 ): Promise<string> {
   const rawText = await requestOpenAiCompatibleRaw(
     config,
-    `Berikut adalah teks postingan beranda Facebook teman:\n\n"""\n${postText}\n"""\n\nTuliskan 1 komentar singkat yang natural sesuai instruksi sistem:`
+    buildCommentUserPrompt(postText, lang)
   );
 
   const cleaned = cleanGeneratedComment(rawText);
@@ -358,12 +590,13 @@ async function invokeProviderRaw(
 
 async function invokeProvider(
   config: RuntimeLlmConfig,
-  postText: string
+  postText: string,
+  lang: DetectedPostLanguage = "auto"
 ): Promise<string> {
   if (config.provider === "gemini") {
-    return callGeminiApi(config, postText);
+    return callGeminiApi(config, postText, lang);
   }
-  return callOpenAiCompatibleApi(config, postText);
+  return callOpenAiCompatibleApi(config, postText, lang);
 }
 
 function hydrateConfigFromRow(row: LlmConfigRow): RuntimeLlmConfig {
@@ -399,13 +632,15 @@ function resolveTerminalFallback(
 export async function generateComment(
   postText: string
 ): Promise<GenerateCommentResult> {
-  const sanitizedPost = postText.trim();
+  const sanitizedPost = cleanPostTextForLlm(postText);
   if (!sanitizedPost) {
     return {
       status: "LIKE_ONLY",
       reason: "Postingan tidak memiliki teks yang cukup untuk dikomentari.",
     };
   }
+
+  const detectedLang = detectPostLanguage(sanitizedPost);
 
   const db = getDb();
   const activeRow = db
@@ -424,13 +659,18 @@ export async function generateComment(
 
   try {
     const runtimePrimary = hydrateConfigFromRow(activeRow);
-    const commentText = await invokeProvider(runtimePrimary, sanitizedPost);
+    const commentText = await invokeProvider(
+      runtimePrimary,
+      sanitizedPost,
+      detectedLang
+    );
     return {
       status: "COMMENT",
       commentText,
       provider: activeRow.provider,
       model: activeRow.model,
       usedFallback: false,
+      detectedLang,
     };
   } catch (primaryErr) {
     const primaryMsg =
@@ -453,7 +693,11 @@ export async function generateComment(
 
       try {
         const runtimeFallback = hydrateConfigFromRow(fallbackRow);
-        const commentText = await invokeProvider(runtimeFallback, sanitizedPost);
+        const commentText = await invokeProvider(
+          runtimeFallback,
+          sanitizedPost,
+          detectedLang
+        );
         return {
           status: "COMMENT",
           commentText,
@@ -461,6 +705,7 @@ export async function generateComment(
           model: fallbackRow.model,
           usedFallback: true,
           warning: `Provider utama gagal (${primaryMsg}); berhasil menggunakan fallback ${fallbackRow.provider}/${fallbackRow.model}.`,
+          detectedLang,
         };
       } catch (fallbackErr) {
         const fbMsg =

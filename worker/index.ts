@@ -614,6 +614,9 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
               });
             } else if (llmRes.status === "COMMENT") {
               plannedComment = llmRes.commentText;
+              console.log(
+                `[fb-worker] [lang=${llmRes.detectedLang ?? "auto"}] "${post.postText.slice(0, 60).replace(/\s+/g, " ")}" -> "${llmRes.commentText}"`
+              );
               if (llmRes.usedFallback && llmRes.warning) {
                 appendActivityLog({
                   level: "WARN",
