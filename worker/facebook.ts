@@ -1,16 +1,52 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ElementHandle, Page } from "playwright";
+import type { ElementHandle, Locator, Page } from "playwright";
 import type { AccountLanguage } from "@/db/schema";
 
 export interface ExtractedFeedPost {
   handle: ElementHandle<HTMLElement>;
+  locator: Locator;
   postUrl: string;
   postText: string;
   author: string;
   isSponsored: boolean;
   isAlreadyLiked: boolean;
+}
+
+export interface FeedPostClassificationSignals {
+  rootAriaLabel: string;
+  headerLines: string[];
+  sponsoredAriaLabels: string[];
+  obfuscatedHeaderCandidates: string[];
+  adLinks: string[];
+  ctaLabels: string[];
+  groupLinks: string[];
+  groupAriaLabels: string[];
+  pageLinks: string[];
+  pageSuggestedAriaLabels: string[];
+  headerFollowLabels: string[];
+}
+
+export interface FeedPostClassification {
+  isSponsored: boolean;
+  isGroup: boolean;
+  isPageOrSuggested: boolean;
+  reasons: {
+    sponsored?: string;
+    group?: string;
+    pageOrSuggested?: string;
+  };
+}
+
+export interface CommentActionResult {
+  commented: boolean;
+  usedDialog: boolean;
+  failureReason?:
+    | "comment_button_not_found"
+    | "textbox_not_found_after_click"
+    | "interaction_error";
+  detail?: string;
 }
 
 export interface FeedRejectionStats {
@@ -1354,10 +1390,6 @@ function buildExtractFeedCardsScript(params: {
           diagnostics.rejectedNested += 1;
           continue;
         }
-        if (isSponsoredCard(card)) {
-          diagnostics.rejectedSponsored += 1;
-          continue;
-        }
 
         accepted.push(card);
       }
@@ -1382,10 +1414,6 @@ function buildExtractFeedCardsScript(params: {
           var rect = el.getBoundingClientRect();
           if (rect.height < 80 || rect.width < 180) {
             diagnostics.rejectedSmall += 1;
-            continue;
-          }
-          if (isSponsoredCard(el)) {
-            diagnostics.rejectedSponsored += 1;
             continue;
           }
           if (!hasPostLikeActionButton(el, alreadyLikedLabels)) {
@@ -1730,6 +1758,598 @@ const FIND_LIKE_BUTTON_EVAL_FN = new Function(
   params: { labels: string[]; alreadyLikedLabels: string[] }
 ) => HTMLElement | null;
 
+let feedPostUidCounter = 0;
+
+const TAG_FEED_POST_UID_EVAL_FN = new Function(
+  "el",
+  "uid",
+  'el.setAttribute("data-fesnuk-post-uid", uid);'
+) as (el: HTMLElement, uid: string) => void;
+
+const IS_INSIDE_COMMENT_AREA_EVAL_FN = new Function(
+  "el",
+  `
+    var cur = el;
+    var depth = 0;
+    while (cur && depth < 25) {
+      if (cur.hasAttribute && cur.hasAttribute("data-fesnuk-post-uid")) {
+        return false;
+      }
+      var role = cur.getAttribute ? (cur.getAttribute("role") || "") : "";
+      var aria = cur.getAttribute ? (cur.getAttribute("aria-label") || "").trim().toLowerCase() : "";
+      if (
+        aria.indexOf("komentar oleh") === 0 ||
+        aria.indexOf("comment by") === 0 ||
+        aria.indexOf("balasan oleh") === 0 ||
+        aria.indexOf("reply by") === 0 ||
+        aria.indexOf("komentar dari") === 0 ||
+        aria.indexOf("comment from") === 0 ||
+        aria.indexOf("tulis komentar") !== -1 ||
+        aria.indexOf("write a comment") !== -1
+      ) {
+        return true;
+      }
+      if (
+        role === "article" &&
+        cur.parentElement &&
+        cur.parentElement.closest &&
+        cur.parentElement.closest('[role="article"]') !== null
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+      depth += 1;
+    }
+    return false;
+  `
+) as (el: Element) => boolean;
+
+const IS_INSIDE_MESSAGE_BODY_EVAL_FN = new Function(
+  "el",
+  'return Boolean(el.closest && el.closest(\'div[data-ad-preview="message"]\'));'
+) as (el: Element) => boolean;
+
+const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+
+function normalizeSpaces(raw: string): string {
+  return raw.replace(ZERO_WIDTH_RE, "").replace(/\s+/g, " ").trim();
+}
+
+function collapseLetters(raw: string): string {
+  return raw
+    .replace(ZERO_WIDTH_RE, "")
+    .replace(/[\s·•\-_.,:|/]+/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+const SPONSORED_TEXT_RE =
+  /\b(bersponsor|sponsored|kemitraan\s+berbayar|paid\s+partnership)\b/i;
+
+const SPONSORED_AD_HREF_RE = /(\/ads\/|ads_preferences|ad_id=)/i;
+
+const SPONSORED_CTA_EXACT_RE =
+  /^(selengkapnya|learn\s+more|beli\s+sekarang|shop\s+now|daftar(\s+sekarang)?|sign\s+up|kirim\s+pesan|send\s+message)$/i;
+
+const GROUP_HREF_RE = /\/groups\//i;
+
+const GROUP_MARKER_RE =
+  /\b(grup\s+publik|public\s+group|grup\s+privat|private\s+group|postingan\s+grup|group\s+post|gabung\s+grup|join\s+group)\b/i;
+
+const PAGE_HREF_RE = /\/pages\//i;
+
+const PAGE_SUGGESTED_MARKER_RE =
+  /\b(disarankan\s+untuk\s+anda|suggested\s+for\s+you|reels\s+dan\s+video\s+pendek|reels\s+and\s+short\s+videos)\b/i;
+
+const FOLLOW_BUTTON_LABEL_RE = /^(ikuti|follow)(?:\s+.+)?$/i;
+const FOLLOWING_EXCLUDED_RE =
+  /\b(mengikuti|following|berhenti\s+mengikuti|unfollow)\b/i;
+
+/**
+ * Pure classification logic over extracted post signals so it can be unit-tested
+ * without a live browser.
+ */
+export function classifyFeedPostSignals(
+  signals: FeedPostClassificationSignals
+): FeedPostClassification {
+  let sponsoredReason: string | undefined;
+  let groupReason: string | undefined;
+  let pageReason: string | undefined;
+
+  // 1. Sponsored / Ad signals
+  const rootAria = normalizeSpaces(signals.rootAriaLabel);
+  if (SPONSORED_TEXT_RE.test(rootAria)) {
+    sponsoredReason = `aria-label:${rootAria.slice(0, 60)}`;
+  }
+
+  if (!sponsoredReason) {
+    for (const label of signals.sponsoredAriaLabels) {
+      const cleaned = normalizeSpaces(label);
+      if (SPONSORED_TEXT_RE.test(cleaned)) {
+        sponsoredReason = `aria-label:${cleaned.slice(0, 60)}`;
+        break;
+      }
+    }
+  }
+
+  if (!sponsoredReason) {
+    for (const href of signals.adLinks) {
+      if (SPONSORED_AD_HREF_RE.test(href)) {
+        sponsoredReason = `ad-link:${href.slice(0, 80)}`;
+        break;
+      }
+    }
+  }
+
+  if (!sponsoredReason) {
+    for (const line of signals.headerLines) {
+      const cleaned = normalizeSpaces(line);
+      if (!cleaned) continue;
+      if (SPONSORED_TEXT_RE.test(cleaned)) {
+        sponsoredReason = `header-text:${cleaned.slice(0, 60)}`;
+        break;
+      }
+      if (cleaned.length <= 36) {
+        const collapsed = collapseLetters(cleaned);
+        if (collapsed === "sponsored" || collapsed === "bersponsor") {
+          sponsoredReason = `header-split-text:${collapsed}`;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!sponsoredReason) {
+    for (const candidate of signals.obfuscatedHeaderCandidates) {
+      const cleaned = normalizeSpaces(candidate);
+      if (!cleaned || cleaned.length > 48) continue;
+      if (SPONSORED_TEXT_RE.test(cleaned)) {
+        sponsoredReason = `header-span:${cleaned.slice(0, 60)}`;
+        break;
+      }
+      const collapsed = collapseLetters(cleaned);
+      if (collapsed === "sponsored" || collapsed === "bersponsor") {
+        sponsoredReason = `header-obfuscated-span:${collapsed}`;
+        break;
+      }
+    }
+  }
+
+  if (!sponsoredReason) {
+    for (const cta of signals.ctaLabels) {
+      const cleaned = normalizeSpaces(cta);
+      if (SPONSORED_CTA_EXACT_RE.test(cleaned)) {
+        sponsoredReason = `cta:${cleaned}`;
+        break;
+      }
+    }
+  }
+
+  // 2. Group post signals
+  for (const href of signals.groupLinks) {
+    if (GROUP_HREF_RE.test(href)) {
+      groupReason = `group-link:${href.slice(0, 80)}`;
+      break;
+    }
+  }
+
+  if (!groupReason && GROUP_MARKER_RE.test(rootAria)) {
+    groupReason = `group-root-aria:${rootAria.slice(0, 60)}`;
+  }
+
+  if (!groupReason) {
+    for (const aria of signals.groupAriaLabels) {
+      const cleaned = normalizeSpaces(aria);
+      if (
+        GROUP_MARKER_RE.test(cleaned) ||
+        /^(grup|group)\b/i.test(cleaned)
+      ) {
+        groupReason = `group-aria:${cleaned.slice(0, 60)}`;
+        break;
+      }
+    }
+  }
+
+  if (!groupReason) {
+    for (const line of signals.headerLines) {
+      const cleaned = normalizeSpaces(line);
+      if (GROUP_MARKER_RE.test(cleaned)) {
+        groupReason = `group-header:${cleaned.slice(0, 60)}`;
+        break;
+      }
+    }
+  }
+
+  // 3. Page / Suggested post signals
+  for (const href of signals.pageLinks) {
+    if (PAGE_HREF_RE.test(href)) {
+      pageReason = `page-link:${href.slice(0, 80)}`;
+      break;
+    }
+  }
+
+  if (!pageReason && PAGE_SUGGESTED_MARKER_RE.test(rootAria)) {
+    pageReason = `suggested-root-aria:${rootAria.slice(0, 60)}`;
+  }
+
+  if (!pageReason) {
+    for (const aria of signals.pageSuggestedAriaLabels) {
+      const cleaned = normalizeSpaces(aria);
+      if (PAGE_SUGGESTED_MARKER_RE.test(cleaned)) {
+        pageReason = `suggested-aria:${cleaned.slice(0, 60)}`;
+        break;
+      }
+    }
+  }
+
+  if (!pageReason) {
+    for (const line of signals.headerLines) {
+      const cleaned = normalizeSpaces(line);
+      if (PAGE_SUGGESTED_MARKER_RE.test(cleaned)) {
+        pageReason = `suggested-header:${cleaned.slice(0, 60)}`;
+        break;
+      }
+    }
+  }
+
+  if (!pageReason) {
+    for (const followLabel of signals.headerFollowLabels) {
+      const cleaned = normalizeSpaces(followLabel);
+      if (!cleaned || FOLLOWING_EXCLUDED_RE.test(cleaned)) continue;
+      if (FOLLOW_BUTTON_LABEL_RE.test(cleaned)) {
+        pageReason = `header-follow:${cleaned.slice(0, 60)}`;
+        break;
+      }
+    }
+  }
+
+  return {
+    isSponsored: Boolean(sponsoredReason),
+    isGroup: Boolean(groupReason),
+    isPageOrSuggested: Boolean(pageReason),
+    reasons: {
+      ...(sponsoredReason ? { sponsored: sponsoredReason } : {}),
+      ...(groupReason ? { group: groupReason } : {}),
+      ...(pageReason ? { pageOrSuggested: pageReason } : {}),
+    },
+  };
+}
+
+async function isLocatorInCommentArea(locator: Locator): Promise<boolean> {
+  try {
+    return await locator.evaluate(IS_INSIDE_COMMENT_AREA_EVAL_FN, undefined, {
+      timeout: 450,
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function isLocatorInMessageBody(locator: Locator): Promise<boolean> {
+  try {
+    return await locator.evaluate(IS_INSIDE_MESSAGE_BODY_EVAL_FN, undefined, {
+      timeout: 450,
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely classifies a feed post Locator before Like/Comment actions.
+ * Uses Playwright Locator APIs (never ElementHandle) with per-item try/catch so
+ * transient/re-rendered DOM nodes never throw or go stale.
+ */
+export async function classifyFeedPost(
+  postLocator: Locator
+): Promise<FeedPostClassification> {
+  const signals: FeedPostClassificationSignals = {
+    rootAriaLabel: "",
+    headerLines: [],
+    sponsoredAriaLabels: [],
+    obfuscatedHeaderCandidates: [],
+    adLinks: [],
+    ctaLabels: [],
+    groupLinks: [],
+    groupAriaLabels: [],
+    pageLinks: [],
+    pageSuggestedAriaLabels: [],
+    headerFollowLabels: [],
+  };
+
+  let postBox: { x: number; y: number; width: number; height: number } | null =
+    null;
+  try {
+    postBox = await postLocator.boundingBox({ timeout: 600 });
+  } catch {
+    postBox = null;
+  }
+
+  const isWithinHeaderZone = async (cand: Locator): Promise<boolean> => {
+    if (!postBox) return true;
+    try {
+      const box = await cand.boundingBox({ timeout: 400 });
+      if (!box) return true;
+      return box.y - postBox.y <= 280;
+    } catch {
+      return true;
+    }
+  };
+
+  // Root aria-label & top header lines
+  try {
+    signals.rootAriaLabel =
+      (await postLocator.getAttribute("aria-label", { timeout: 500 })) || "";
+  } catch {
+    // ignore
+  }
+
+  try {
+    const rawInnerText = await postLocator.innerText({ timeout: 1200 });
+    const lines = rawInnerText
+      .split(/\r?\n/)
+      .map((l) => normalizeSpaces(l))
+      .filter(Boolean);
+    // Keep only top header lines (before post body / comments)
+    signals.headerLines = lines.slice(0, 6);
+  } catch {
+    // ignore
+  }
+
+  // 1. Sponsored aria-label indicators
+  try {
+    const sponsoredAriaLoc = postLocator.locator(
+      '[aria-label*="Bersponsor" i], [aria-label*="Sponsored" i], [aria-label*="Kemitraan berbayar" i], [aria-label*="Paid partnership" i]'
+    );
+    const count = Math.min(await sponsoredAriaLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = sponsoredAriaLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        const aria = await item.getAttribute("aria-label", { timeout: 400 });
+        if (aria) signals.sponsoredAriaLabels.push(aria);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 2. Sponsored ad links (/ads/, ads_preferences, ad_id=)
+  try {
+    const adLinkLoc = postLocator.locator(
+      'a[href*="/ads/" i], a[href*="ads_preferences" i], a[href*="ad_id=" i]'
+    );
+    const count = Math.min(await adLinkLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = adLinkLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        const href = await item.getAttribute("href", { timeout: 400 });
+        if (href) signals.adLinks.push(href);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Obfuscated / split-letter Sponsored header spans & links
+  try {
+    const headerSpanLoc = postLocator.locator(
+      'a[role="link"], span[id], h2 a, h3 a, h4 a'
+    );
+    const count = Math.min(await headerSpanLoc.count(), 20);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = headerSpanLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (await isLocatorInMessageBody(item)) continue;
+        if (!(await isWithinHeaderZone(item))) continue;
+
+        const txt = await item.innerText({ timeout: 400 }).catch(() => "");
+        if (txt && txt.length <= 48) {
+          signals.obfuscatedHeaderCandidates.push(txt);
+        }
+
+        // Check split-letter child spans (ignoring aria-hidden decoys)
+        const childSpans = item.locator('span:not([aria-hidden="true"])');
+        const spanCount = await childSpans.count().catch(() => 0);
+        if (spanCount >= 6 && spanCount <= 50) {
+          const pieceTexts = await childSpans.allInnerTexts().catch(() => []);
+          const joined = pieceTexts
+            .map((p) => normalizeSpaces(p))
+            .filter((p) => p.length > 0 && p.length <= 3)
+            .join("");
+          if (joined.length >= 8 && joined.length <= 32) {
+            signals.obfuscatedHeaderCandidates.push(joined);
+          }
+        }
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 4. Typical Ad CTA buttons/links (exact label so "Lihat selengkapnya" & "Kirim" won't false-positive)
+  try {
+    const ctaTextLoc = postLocator
+      .locator('[role="button"], button, a[role="link"]')
+      .filter({
+        hasText:
+          /^\s*(selengkapnya|learn\s+more|beli\s+sekarang|shop\s+now|daftar(\s+sekarang)?|sign\s+up|kirim\s+pesan|send\s+message)\s*$/i,
+      });
+    const count = Math.min(await ctaTextLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = ctaTextLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (!(await item.isVisible().catch(() => false))) continue;
+        const txt = await item.innerText({ timeout: 400 });
+        if (txt) signals.ctaLabels.push(txt);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const ctaAriaLoc = postLocator.locator(
+      [
+        '[aria-label="Selengkapnya" i]',
+        '[aria-label="Learn More" i]',
+        '[aria-label="Beli Sekarang" i]',
+        '[aria-label="Shop Now" i]',
+        '[aria-label="Daftar" i]',
+        '[aria-label="Daftar Sekarang" i]',
+        '[aria-label="Sign Up" i]',
+        '[aria-label="Kirim Pesan" i]',
+        '[aria-label="Send Message" i]',
+      ].join(", ")
+    );
+    const count = Math.min(await ctaAriaLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = ctaAriaLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (!(await item.isVisible().catch(() => false))) continue;
+        const aria = await item.getAttribute("aria-label", { timeout: 400 });
+        if (aria) signals.ctaLabels.push(aria);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 5. Group links & aria-label markers
+  try {
+    const groupLinkLoc = postLocator.locator('a[href*="/groups/" i]');
+    const count = Math.min(await groupLinkLoc.count(), 8);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = groupLinkLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        const href = await item.getAttribute("href", { timeout: 400 });
+        if (href) signals.groupLinks.push(href);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const groupAriaLoc = postLocator.locator(
+      '[aria-label*="Grup" i], [aria-label*="Group" i]'
+    );
+    const count = Math.min(await groupAriaLoc.count(), 8);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = groupAriaLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (!(await isWithinHeaderZone(item))) continue;
+        const aria = await item.getAttribute("aria-label", { timeout: 400 });
+        if (aria) signals.groupAriaLabels.push(aria);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 6. Page links (/pages/), Suggested/Reels markers, and header Follow/Ikuti buttons
+  try {
+    const pageLinkLoc = postLocator.locator('a[href*="/pages/" i]');
+    const count = Math.min(await pageLinkLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = pageLinkLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        const href = await item.getAttribute("href", { timeout: 400 });
+        if (href) signals.pageLinks.push(href);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const suggestedAriaLoc = postLocator.locator(
+      '[aria-label*="Disarankan" i], [aria-label*="Suggested" i], [aria-label*="Reels" i]'
+    );
+    const count = Math.min(await suggestedAriaLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = suggestedAriaLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (!(await isWithinHeaderZone(item))) continue;
+        const aria = await item.getAttribute("aria-label", { timeout: 400 });
+        if (aria) signals.pageSuggestedAriaLabels.push(aria);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const followBtnTextLoc = postLocator
+      .locator('[role="button"], button, a[role="link"]')
+      .filter({ hasText: /^\s*(ikuti|follow)\s*$/i });
+    const count = Math.min(await followBtnTextLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = followBtnTextLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (!(await isWithinHeaderZone(item))) continue;
+        if (!(await item.isVisible().catch(() => false))) continue;
+        const txt = await item.innerText({ timeout: 400 });
+        if (txt) signals.headerFollowLabels.push(txt);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const followBtnAriaLoc = postLocator.locator(
+      '[role="button"][aria-label^="Ikuti" i], [role="button"][aria-label^="Follow" i], button[aria-label^="Ikuti" i], button[aria-label^="Follow" i]'
+    );
+    const count = Math.min(await followBtnAriaLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const item = followBtnAriaLoc.nth(i);
+        if (await isLocatorInCommentArea(item)) continue;
+        if (!(await isWithinHeaderZone(item))) continue;
+        if (!(await item.isVisible().catch(() => false))) continue;
+        const aria = await item.getAttribute("aria-label", { timeout: 400 });
+        if (aria) signals.headerFollowLabels.push(aria);
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return classifyFeedPostSignals(signals);
+}
+
 export async function inspectFeedDomCandidates(
   page: Page
 ): Promise<FeedDomCandidateStats> {
@@ -1900,12 +2520,6 @@ export async function extractVisibleFeedPosts(
       continue;
     }
 
-    if (metadata.isSponsored) {
-      diagnostics.rejectedSponsored += 1;
-      await handle.dispose().catch(() => undefined);
-      continue;
-    }
-
     const resolvedUrl =
       pickBestFacebookPostUrl(metadata.hrefs) ??
       buildDeterministicFallbackPostId(
@@ -1926,10 +2540,27 @@ export async function extractVisibleFeedPosts(
       continue;
     }
 
+    feedPostUidCounter += 1;
+    const postUid = `fp-${Date.now().toString(36)}-${feedPostUidCounter}`;
+    try {
+      await handle.evaluate(TAG_FEED_POST_UID_EVAL_FN, postUid);
+    } catch (err) {
+      const evalError = formatEvaluateError(err);
+      console.error(
+        `[fb-worker] extractVisibleFeedPosts tagPostUid evaluate error: ${evalError}`
+      );
+      diagnostics.evalError = diagnostics.evalError ?? evalError;
+    }
+
+    const postLocator = page
+      .locator(`[data-fesnuk-post-uid="${postUid}"]`)
+      .first();
+
     seenResolvedUrls.add(resolvedUrl);
     diagnostics.accepted += 1;
     results.push({
       handle,
+      locator: postLocator,
       postUrl: resolvedUrl,
       postText: metadata.postText,
       author: metadata.author,
@@ -2005,76 +2636,305 @@ export async function performLikeOnArticle(
   }
 }
 
+const PRIORITY_COMMENT_TEXTBOX_SELECTOR = [
+  'div[role="textbox"][contenteditable="true"][aria-label*="Tulis komentar" i]',
+  'div[role="textbox"][contenteditable="true"][aria-label*="Komentari" i]',
+  'div[role="textbox"][contenteditable="true"][aria-label*="Write a comment" i]',
+  'div[role="textbox"][contenteditable="true"][aria-label*="Comment as" i]',
+].join(", ");
+
+const GENERIC_COMMENT_TEXTBOX_SELECTOR =
+  'div[role="textbox"][contenteditable="true"]';
+
+const NON_COMMENT_TRIGGER_RE =
+  /\b(balas|reply|sembunyikan|hide|hapus|delete|edit|sunting|laporkan|report|lihat\s+komentar|view\s+comments?|semua\s+komentar|all\s+comments?|paling\s+relevan|most\s+relevant|terbaru|newest)\b/i;
+
+const COMMENT_COUNT_ONLY_RE = /^\d[\d.,\s]*\s*(komentar|comments?)$/i;
+
+async function findFirstVisibleLocator(
+  locator: Locator,
+  maxScan = 10
+): Promise<Locator | null> {
+  try {
+    const count = Math.min(await locator.count(), maxScan);
+    for (let i = 0; i < count; i++) {
+      try {
+        const cand = locator.nth(i);
+        if (await cand.isVisible()) {
+          return cand;
+        }
+      } catch {
+        // per-item safe guard
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function findVisibleCommentTextbox(
+  root: Locator,
+  options?: { priorityOnly?: boolean }
+): Promise<Locator | null> {
+  const priority = await findFirstVisibleLocator(
+    root.locator(PRIORITY_COMMENT_TEXTBOX_SELECTOR),
+    10
+  );
+  if (priority) return priority;
+  if (options?.priorityOnly) return null;
+
+  return findFirstVisibleLocator(
+    root.locator(GENERIC_COMMENT_TEXTBOX_SELECTOR),
+    10
+  );
+}
+
+async function findCommentTriggerButton(
+  postLocator: Locator,
+  language: AccountLanguage
+): Promise<Locator | null> {
+  // 1. Modern Facebook action bar data attribute
+  try {
+    const roleAttrLoc = postLocator.locator(
+      '[data-ad-rendering-role="comment_button"]'
+    );
+    const count = Math.min(await roleAttrLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const cand = roleAttrLoc.nth(i);
+        if (await isLocatorInCommentArea(cand)) continue;
+        if (await cand.isVisible()) return cand;
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 2. Aria-label match ordered by account language
+  const commentTriggerLabels =
+    language === "id"
+      ? [
+          "Beri komentar",
+          "Komentari",
+          "Komentar",
+          "Tulis komentar",
+          "Leave a comment",
+          "Comment",
+          "Write a comment",
+        ]
+      : [
+          "Leave a comment",
+          "Comment",
+          "Write a comment",
+          "Beri komentar",
+          "Komentari",
+          "Komentar",
+          "Tulis komentar",
+        ];
+
+  for (const label of commentTriggerLabels) {
+    try {
+      const triggerLoc = postLocator.locator(
+        `[role="button"][aria-label*="${label}" i], button[aria-label*="${label}" i]`
+      );
+      const count = Math.min(await triggerLoc.count(), 8);
+      for (let i = 0; i < count; i++) {
+        try {
+          const cand = triggerLoc.nth(i);
+          if (await isLocatorInCommentArea(cand)) continue;
+          if (!(await cand.isVisible())) continue;
+          const aria = normalizeSpaces(
+            (await cand.getAttribute("aria-label", { timeout: 400 })) || ""
+          );
+          if (
+            NON_COMMENT_TRIGGER_RE.test(aria) ||
+            COMMENT_COUNT_ONLY_RE.test(aria)
+          ) {
+            continue;
+          }
+          return cand;
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Fallback: exact visible text "Komentar" / "Comment" on action bar button
+  try {
+    const textBtnLoc = postLocator
+      .locator('[role="button"], button')
+      .filter({ hasText: /^\s*(komentar|comment)\s*$/i });
+    const count = Math.min(await textBtnLoc.count(), 6);
+    for (let i = 0; i < count; i++) {
+      try {
+        const cand = textBtnLoc.nth(i);
+        if (await isLocatorInCommentArea(cand)) continue;
+        if (await cand.isVisible()) return cand;
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
 /**
- * Focuses comment box (`div[contenteditable="true"]`), types character-by-character
- * at 60-180ms per char, and presses Enter.
+ * Focuses comment box (`div[role="textbox"][contenteditable="true"]`), types
+ * character-by-character at 60-180ms per char, and presses Enter.
+ * Searches inside `postLocator` first; if not visible yet, clicks the Comment
+ * button, waits ~1-2s, and searches both `postLocator` and the active modal
+ * `page.locator('div[role="dialog"]').last()`.
  */
 export async function performHumanCommentOnArticle(
   page: Page,
-  article: ElementHandle<HTMLElement>,
+  postLocator: Locator,
   commentText: string,
   language: AccountLanguage
-): Promise<boolean> {
-  const commentTriggerLabels =
-    language === "id"
-      ? ["Beri komentar", "Komentari", "Tulis komentar", "Comment", "Leave a comment"]
-      : ["Leave a comment", "Comment", "Write a comment", "Beri komentar", "Komentari"];
-
-  let editor = await article.$(
-    'div[contenteditable="true"][role="textbox"], div[contenteditable="true"]'
-  );
+): Promise<CommentActionResult> {
+  let editor = await findVisibleCommentTextbox(postLocator);
+  let usedDialog = false;
+  let openedNewDialog = false;
 
   if (!editor) {
-    for (const label of commentTriggerLabels) {
-      const trigger = await article.$(
-        `[role="button"][aria-label*="${label}"]`
-      );
-      if (trigger) {
-        await trigger.scrollIntoViewIfNeeded().catch(() => undefined);
-        await sleep(randomInt(250, 550));
-        await trigger.click({ delay: randomInt(50, 120) });
-        await sleep(randomInt(900, 1600));
-        break;
+    const trigger = await findCommentTriggerButton(postLocator, language);
+    if (!trigger) {
+      return {
+        commented: false,
+        usedDialog: false,
+        failureReason: "comment_button_not_found",
+        detail: "Tombol Komentar / Comment tidak ditemukan pada postingan ini.",
+      };
+    }
+
+    const dialogCountBefore = await page
+      .locator('div[role="dialog"]')
+      .count()
+      .catch(() => 0);
+
+    try {
+      await trigger.scrollIntoViewIfNeeded({ timeout: 2500 }).catch(() => undefined);
+      await sleep(randomInt(250, 550));
+      await trigger.click({ delay: randomInt(50, 120), timeout: 4000 });
+    } catch (err) {
+      return {
+        commented: false,
+        usedDialog: false,
+        failureReason: "interaction_error",
+        detail: `Gagal klik tombol Komentar: ${formatEvaluateError(err)}`,
+      };
+    }
+
+    // Wait ~1-2 seconds for inline composer or modal dialog to render
+    await sleep(randomInt(1100, 1900));
+
+    const dialogCountAfter = await page
+      .locator('div[role="dialog"]')
+      .count()
+      .catch(() => 0);
+    openedNewDialog = dialogCountAfter > dialogCountBefore;
+
+    const activeDialog = page.locator('div[role="dialog"]').last();
+    const hasVisibleDialog =
+      dialogCountAfter > 0 &&
+      (await activeDialog.isVisible().catch(() => false));
+
+    // Re-check in BOTH places: active modal dialog AND inside postLocator,
+    // prioritizing explicit comment aria-labels before generic visible textbox.
+    if (hasVisibleDialog) {
+      const dialogPriorityEditor = await findVisibleCommentTextbox(activeDialog, {
+        priorityOnly: true,
+      });
+      if (dialogPriorityEditor) {
+        editor = dialogPriorityEditor;
+        usedDialog = true;
       }
     }
 
-    // Re-check inside article or inside opened post dialog
-    editor =
-      (await article.$(
-        'div[contenteditable="true"][role="textbox"], div[contenteditable="true"]'
-      )) ??
-      (await page.$(
-        'div[role="dialog"] div[contenteditable="true"][role="textbox"], div[role="dialog"] div[contenteditable="true"]'
-      ));
+    if (!editor) {
+      const postPriorityEditor = await findVisibleCommentTextbox(postLocator, {
+        priorityOnly: true,
+      });
+      if (postPriorityEditor) {
+        editor = postPriorityEditor;
+        usedDialog = false;
+      }
+    }
+
+    if (!editor) {
+      const postFallbackEditor = await findVisibleCommentTextbox(postLocator);
+      if (postFallbackEditor) {
+        editor = postFallbackEditor;
+        usedDialog = false;
+      }
+    }
+
+    if (!editor && hasVisibleDialog) {
+      const dialogFallbackEditor = await findVisibleCommentTextbox(activeDialog);
+      if (dialogFallbackEditor) {
+        editor = dialogFallbackEditor;
+        usedDialog = true;
+      }
+    }
+
+    if (!editor) {
+      if (openedNewDialog) {
+        await page.keyboard.press("Escape").catch(() => undefined);
+        await sleep(randomInt(500, 900));
+      }
+      return {
+        commented: false,
+        usedDialog: false,
+        failureReason: "textbox_not_found_after_click",
+        detail:
+          "Tombol Komentar berhasil diklik, tetapi kotak komentar (textbox) tidak muncul di postingan maupun modal dialog.",
+      };
+    }
   }
 
-  if (!editor) {
-    return false;
+  try {
+    await editor.scrollIntoViewIfNeeded({ timeout: 2500 }).catch(() => undefined);
+    await sleep(randomInt(300, 650));
+    await editor.click({ delay: randomInt(60, 130), timeout: 4000 });
+    await sleep(randomInt(400, 800));
+
+    // Type character-by-character with 60–180ms random human cadence
+    for (const char of commentText) {
+      await page.keyboard.type(char);
+      await sleep(randomInt(60, 180));
+    }
+
+    await sleep(randomInt(500, 1100));
+    await page.keyboard.press("Enter");
+    await sleep(randomInt(1800, 3000));
+  } catch (err) {
+    if (usedDialog || openedNewDialog) {
+      await page.keyboard.press("Escape").catch(() => undefined);
+      await sleep(randomInt(500, 900));
+    }
+    return {
+      commented: false,
+      usedDialog,
+      failureReason: "interaction_error",
+      detail: `Gagal mengetik/mengirim komentar: ${formatEvaluateError(err)}`,
+    };
   }
 
-  await editor.scrollIntoViewIfNeeded().catch(() => undefined);
-  await sleep(randomInt(300, 650));
-  await editor.click({ delay: randomInt(60, 130) });
-  await sleep(randomInt(400, 800));
-
-  // Type character-by-character with 60–180ms random human cadence
-  for (const char of commentText) {
-    await page.keyboard.type(char);
-    await sleep(randomInt(60, 180));
-  }
-
-  await sleep(randomInt(500, 1100));
-  await page.keyboard.press("Enter");
-  await sleep(randomInt(1800, 3000));
-
-  // If Facebook opened a modal dialog for the post, close it via Escape so feed loop continues cleanly
-  const hasDialog = await page.$('div[role="dialog"]');
-  if (hasDialog) {
+  // If comment was submitted via modal dialog, close it cleanly before continuing
+  if (usedDialog || openedNewDialog) {
     await page.keyboard.press("Escape").catch(() => undefined);
-    await sleep(randomInt(500, 900));
+    await sleep(randomInt(650, 1150));
   }
 
-  return true;
+  return { commented: true, usedDialog };
 }
 
 export interface ScrapedFacebookCandidate {

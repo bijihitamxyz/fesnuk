@@ -28,6 +28,9 @@ interface RulesDto {
   cooldownMinMinutes: number;
   cooldownMaxMinutes: number;
   blacklistKeywords: string[];
+  skipSponsored: boolean;
+  skipGroups: boolean;
+  skipPages: boolean;
   hasTelegramBotToken: boolean;
   telegramBotTokenMasked: string;
   telegramChatId: string;
@@ -65,6 +68,9 @@ export default function RulesFilterPage() {
   );
   const [keywords, setKeywords] = useState<string[]>([]);
   const [newKeyword, setNewKeyword] = useState("");
+  const [skipSponsored, setSkipSponsored] = useState(true);
+  const [skipGroups, setSkipGroups] = useState(false);
+  const [skipPages, setSkipPages] = useState(false);
 
   const [hasTelegramBotToken, setHasTelegramBotToken] = useState(false);
   const [telegramBotToken, setTelegramBotToken] = useState("");
@@ -93,6 +99,9 @@ export default function RulesFilterPage() {
         setCooldownMinMinutes(r.cooldownMinMinutes);
         setCooldownMaxMinutes(r.cooldownMaxMinutes);
         setKeywords(r.blacklistKeywords);
+        setSkipSponsored(r.skipSponsored ?? true);
+        setSkipGroups(r.skipGroups ?? false);
+        setSkipPages(r.skipPages ?? false);
         setHasTelegramBotToken(r.hasTelegramBotToken);
         setTelegramChatId(r.telegramChatId || "");
       } finally {
@@ -179,6 +188,9 @@ export default function RulesFilterPage() {
           cooldownMinMinutes,
           cooldownMaxMinutes,
           blacklistKeywords: keywords,
+          skipSponsored,
+          skipGroups,
+          skipPages,
           telegramBotToken: telegramBotToken.trim() || null,
           clearTelegramBotToken,
           telegramChatId: telegramChatId.trim() || null,
@@ -207,6 +219,9 @@ export default function RulesFilterPage() {
       setCooldownMinMinutes(data.rules.cooldownMinMinutes);
       setCooldownMaxMinutes(data.rules.cooldownMaxMinutes);
       setKeywords(data.rules.blacklistKeywords);
+      setSkipSponsored(data.rules.skipSponsored);
+      setSkipGroups(data.rules.skipGroups);
+      setSkipPages(data.rules.skipPages);
       setHasTelegramBotToken(data.rules.hasTelegramBotToken);
       setTelegramBotToken("");
       setClearTelegramBotToken(false);
@@ -552,6 +567,102 @@ export default function RulesFilterPage() {
           </div>
         </section>
 
+        {/* Filter Jenis Postingan */}
+        <section className="card-surface divide-y divide-zinc-100">
+          <div className="p-4 sm:p-5">
+            <h2 className="text-sm font-semibold text-zinc-950">
+              Filter Jenis Postingan
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Pilih jenis postingan beranda yang akan dilewati sebelum worker melakukan Like atau Komentar.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-zinc-950">
+                Lewati Bersponsor / Iklan
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Sponsored, iklan, kemitraan berbayar.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={skipSponsored}
+              aria-label="Lewati Bersponsor / Iklan"
+              disabled={loading}
+              onClick={() => setSkipSponsored((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                skipSponsored ? "bg-[#0a0a0a]" : "bg-zinc-200"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  skipSponsored ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-zinc-950">
+                Lewati Postingan Grup
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Postingan dari <span className="font-mono">/groups/...</span>.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={skipGroups}
+              aria-label="Lewati Postingan Grup"
+              disabled={loading}
+              onClick={() => setSkipGroups((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                skipGroups ? "bg-[#0a0a0a]" : "bg-zinc-200"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  skipGroups ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-zinc-950">
+                Lewati Halaman &amp; Disarankan
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Fanspage, <em>Follow/Ikuti</em>, <em>Suggested for you</em>.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={skipPages}
+              aria-label="Lewati Halaman & Disarankan"
+              disabled={loading}
+              onClick={() => setSkipPages((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                skipPages ? "bg-[#0a0a0a]" : "bg-zinc-200"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  skipPages ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+
         {/* Blacklist Keywords */}
         <section className="card-surface divide-y divide-zinc-100">
           <div className="p-4 sm:p-5">
@@ -559,7 +670,7 @@ export default function RulesFilterPage() {
               Kata Kunci Blacklist
             </h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Postingan dengan kata kunci ini otomatis dilewati selain iklan/bersponsor.
+              Postingan yang mengandung kata kunci ini otomatis dilewati.
             </p>
           </div>
 

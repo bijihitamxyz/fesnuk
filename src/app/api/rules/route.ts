@@ -30,6 +30,9 @@ function serializeRules(row: ReturnType<typeof getAppSettings>) {
     cooldownMinMinutes: row.cooldownMinMinutes,
     cooldownMaxMinutes: row.cooldownMaxMinutes,
     blacklistKeywords: parseBlacklistKeywords(row.blacklistKeywords),
+    skipSponsored: row.skipSponsored,
+    skipGroups: row.skipGroups,
+    skipPages: row.skipPages,
     hasTelegramBotToken: hasTelegramToken,
     telegramBotTokenMasked: hasTelegramToken ? "••••••••••••••••" : "",
     telegramChatId: row.telegramChatId ?? "",
@@ -121,6 +124,9 @@ export async function PUT(req: NextRequest) {
         cooldownMinMinutes: data.cooldownMinMinutes,
         cooldownMaxMinutes: data.cooldownMaxMinutes,
         blacklistKeywords: JSON.stringify(cleanKeywords),
+        skipSponsored: data.skipSponsored ?? current.skipSponsored,
+        skipGroups: data.skipGroups ?? current.skipGroups,
+        skipPages: data.skipPages ?? current.skipPages,
         telegramBotToken: nextBotToken,
         telegramChatId: data.telegramChatId,
       })
@@ -129,9 +135,15 @@ export async function PUT(req: NextRequest) {
 
     const updated = getAppSettings();
 
+    const activePostFilters = [
+      updated.skipSponsored ? "Bersponsor" : null,
+      updated.skipGroups ? "Grup" : null,
+      updated.skipPages ? "Halaman" : null,
+    ].filter(Boolean);
+
     appendActivityLog({
       level: "INFO",
-      message: `Aturan & filter diperbarui (Gelombang Acak: ${updated.burstLikesMin}–${updated.burstLikesMax} Like, ${updated.burstCommentsMin}–${updated.burstCommentsMax} Komentar | Jeda: ${updated.actionDelayMinSec}–${updated.actionDelayMaxSec} dtk | Istirahat: ${updated.cooldownMinMinutes}–${updated.cooldownMaxMinutes} mnt | Peluang Komentar: ${updated.commentProbability}%).`,
+      message: `Aturan & filter diperbarui (Gelombang Acak: ${updated.burstLikesMin}–${updated.burstLikesMax} Like, ${updated.burstCommentsMin}–${updated.burstCommentsMax} Komentar | Jeda: ${updated.actionDelayMinSec}–${updated.actionDelayMaxSec} dtk | Istirahat: ${updated.cooldownMinMinutes}–${updated.cooldownMaxMinutes} mnt | Peluang Komentar: ${updated.commentProbability}% | Lewati: ${activePostFilters.length > 0 ? activePostFilters.join(", ") : "Tidak ada"}).`,
     });
 
     return NextResponse.json({

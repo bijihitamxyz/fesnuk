@@ -95,6 +95,9 @@ const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
   },
   { name: "auto_post_next_run_at", definition: "INTEGER" },
   { name: "auto_post_trigger_now", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "skip_sponsored", definition: "INTEGER NOT NULL DEFAULT 1" },
+  { name: "skip_groups", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "skip_pages", definition: "INTEGER NOT NULL DEFAULT 0" },
 ];
 
 function ensureSettingsColumns(sqlite: Database.Database): void {
@@ -165,7 +168,10 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       auto_post_image_base_url TEXT,
       auto_post_image_model TEXT NOT NULL DEFAULT 'gpt-image-1',
       auto_post_next_run_at INTEGER,
-      auto_post_trigger_now INTEGER NOT NULL DEFAULT 0
+      auto_post_trigger_now INTEGER NOT NULL DEFAULT 0,
+      skip_sponsored INTEGER NOT NULL DEFAULT 1,
+      skip_groups INTEGER NOT NULL DEFAULT 0,
+      skip_pages INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS llm_configs (
@@ -369,6 +375,9 @@ export function getAppSettings(): schema.SettingsRow {
       autoPostImageModel: "gpt-image-1",
       autoPostNextRunAt: null,
       autoPostTriggerNow: false,
+      skipSponsored: true,
+      skipGroups: false,
+      skipPages: false,
     })
     .run();
   return database.select().from(schema.settings).limit(1).get()!;

@@ -139,6 +139,18 @@ export const rulesUpdateSchema = z
     blacklistKeywords: z
       .array(z.string().trim().min(1))
       .max(300, "Maksimal 300 kata kunci blacklist."),
+    skipSponsored: z
+      .union([z.boolean(), z.literal(0), z.literal(1)])
+      .transform((v) => Boolean(v))
+      .optional(),
+    skipGroups: z
+      .union([z.boolean(), z.literal(0), z.literal(1)])
+      .transform((v) => Boolean(v))
+      .optional(),
+    skipPages: z
+      .union([z.boolean(), z.literal(0), z.literal(1)])
+      .transform((v) => Boolean(v))
+      .optional(),
     telegramBotToken: z
       .string()
       .trim()

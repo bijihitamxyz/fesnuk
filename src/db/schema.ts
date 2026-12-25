@@ -202,6 +202,15 @@ export const settings = sqliteTable("settings", {
   autoPostTriggerNow: integer("auto_post_trigger_now", { mode: "boolean" })
     .notNull()
     .default(false),
+  skipSponsored: integer("skip_sponsored", { mode: "boolean" })
+    .notNull()
+    .default(true),
+  skipGroups: integer("skip_groups", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  skipPages: integer("skip_pages", { mode: "boolean" })
+    .notNull()
+    .default(false),
 });
 
 export const llmConfigs = sqliteTable("llm_configs", {

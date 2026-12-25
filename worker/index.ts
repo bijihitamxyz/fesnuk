@@ -23,6 +23,7 @@ import { computeBurstTargets } from "@/lib/rhythm";
 import { sendTelegramAlert } from "@/lib/telegram";
 import {
   captureWorkerScreenshot,
+  classifyFeedPost,
   detectCheckpointOrRestriction,
   extractVisibleFeedPosts,
   inspectFeedDomCandidates,
@@ -478,9 +479,19 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
           }
 
           const snippet = post.postText.replace(/\s+/g, " ").trim().slice(0, 140);
+          const shortSnippet = (
+            snippet ||
+            post.author ||
+            "Postingan Beranda"
+          ).slice(0, 70);
 
-          // Skip Sponsored / Ads
-          if (post.isSponsored) {
+          // Classify post type via Locator BEFORE clicking Like/Comment
+          const filterSettings = getAppSettings();
+          const postClassification = await classifyFeedPost(post.locator);
+          const isSponsoredPost =
+            post.isSponsored || postClassification.isSponsored;
+
+          if (filterSettings.skipSponsored && isSponsoredPost) {
             recordPostInteraction({
               postUrl: post.postUrl,
               postSnippet: snippet || "[Bersponsor]",
@@ -488,7 +499,37 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
             });
             appendActivityLog({
               level: "INFO",
-              message: "Melewati postingan berlabel Bersponsor / Iklan.",
+              message: `Dilewati (Bersponsor): "${shortSnippet}"`,
+              postUrl: post.postUrl,
+            });
+            cycleSkipped += 1;
+            continue;
+          }
+
+          if (filterSettings.skipGroups && postClassification.isGroup) {
+            recordPostInteraction({
+              postUrl: post.postUrl,
+              postSnippet: snippet || "[Grup]",
+              action: "SKIPPED",
+            });
+            appendActivityLog({
+              level: "INFO",
+              message: `Dilewati (Grup): "${shortSnippet}"`,
+              postUrl: post.postUrl,
+            });
+            cycleSkipped += 1;
+            continue;
+          }
+
+          if (filterSettings.skipPages && postClassification.isPageOrSuggested) {
+            recordPostInteraction({
+              postUrl: post.postUrl,
+              postSnippet: snippet || "[Halaman]",
+              action: "SKIPPED",
+            });
+            appendActivityLog({
+              level: "INFO",
+              message: `Dilewati (Halaman): "${shortSnippet}"`,
               postUrl: post.postUrl,
             });
             cycleSkipped += 1;
@@ -621,21 +662,27 @@ async function executeFeedCycle(triggerSource: string): Promise<void> {
               return;
             }
 
-            const commented = await performHumanCommentOnArticle(
+            const commentResult = await performHumanCommentOnArticle(
               page,
-              post.handle,
+              post.locator,
               plannedComment,
               latestAccount.fbLanguage
             );
 
-            if (commented) {
+            if (commentResult.commented) {
               finalAction = "LIKE_AND_COMMENT";
               postedCommentText = plannedComment;
             } else {
+              const warnMessage =
+                commentResult.failureReason === "comment_button_not_found"
+                  ? "Komentar gagal: tombol Komentar tidak ditemukan pada postingan ini (kemungkinan komentar dikunci/nonaktif); tercatat sebagai Like saja."
+                  : commentResult.failureReason ===
+                      "textbox_not_found_after_click"
+                    ? "Komentar gagal: tombol Komentar sudah diklik, tetapi kotak komentar (textbox) tidak muncul di postingan maupun modal; tercatat sebagai Like saja."
+                    : `Komentar gagal (${commentResult.detail || "error tidak diketahui"}); tercatat sebagai Like saja.`;
               appendActivityLog({
                 level: "WARN",
-                message:
-                  "Kotak komentar tidak ditemukan atau dikunci pada postingan ini; tercatat sebagai Like saja.",
+                message: warnMessage,
                 postUrl: post.postUrl,
               });
             }
