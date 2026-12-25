@@ -199,7 +199,12 @@ export function parsePlaywrightProxy(proxyUrl?: string | null):
 
 export async function captureWorkerScreenshot(
   page: Page,
-  prefix: "checkpoint" | "error" | "debug-empty-feed" | "autopost-error"
+  prefix:
+    | "checkpoint"
+    | "error"
+    | "debug-empty-feed"
+    | "autopost-error"
+    | "autoreply-error"
 ): Promise<string | null> {
   try {
     const dir = path.resolve(process.cwd(), "public", "screenshots");
@@ -3473,4 +3478,281 @@ export async function publishFacebookPhotoPost(
     ok: false,
     reason: "Modal pembuat postingan tidak menutup setelah menekan tombol Posting (timeout 35 detik).",
   };
+}
+
+export interface ScrapedProfilePost {
+  postUrl: string;
+  caption: string;
+  ageLabel: string | null;
+}
+
+export interface ScrapeOwnProfilePostsResult {
+  posts: ScrapedProfilePost[];
+  profileName: string | null;
+  checkpointDetected: boolean;
+  checkpointReason?: string;
+}
+
+function normalizeMatchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function doesCaptionMatchPostText(caption: string, postText: string): boolean {
+  const normCaption = normalizeMatchText(caption);
+  const normPost = normalizeMatchText(postText);
+  if (!normCaption || !normPost) return false;
+
+  const probe = normCaption.slice(0, 36).trim();
+  if (probe.length >= 12 && normPost.includes(probe)) {
+    return true;
+  }
+
+  const captionWords = normCaption
+    .split(" ")
+    .filter((w) => w.length >= 3);
+  if (captionWords.length === 0) return false;
+
+  const postWordSet = new Set(normPost.split(" "));
+  let matched = 0;
+  for (const w of captionWords) {
+    if (postWordSet.has(w)) matched += 1;
+  }
+
+  const ratio = matched / captionWords.length;
+  return matched >= 3 && ratio >= 0.45;
+}
+
+function isFreshTimestampLabel(label: string | null | undefined): boolean {
+  if (!label) return false;
+  const clean = label.trim().toLowerCase();
+  if (!clean) return false;
+  return /^(?:just\s+now|baru\s+saja|[1-5]\s*(?:s|sec|secs|dtk|detik|m|min|mins|mnt|menit)(?:\s+(?:ago|yang\s+lalu))?)$/.test(
+    clean
+  );
+}
+
+/**
+ * Scrapes recent posts from the logged-in user's own Facebook profile (/me)
+ * using Playwright Locators (no elementHandle) with resilient DOM error handling.
+ */
+export async function scrapeRecentOwnProfilePosts(
+  page: Page,
+  options?: {
+    maxPosts?: number;
+    navigateToProfile?: boolean;
+  }
+): Promise<ScrapeOwnProfilePostsResult> {
+  const maxPosts = Math.max(1, Math.min(10, options?.maxPosts ?? 5));
+  const shouldNavigate = options?.navigateToProfile !== false;
+
+  if (shouldNavigate) {
+    await page.goto("https://www.facebook.com/me", {
+      waitUntil: "domcontentloaded",
+      timeout: 45_000,
+    });
+    try {
+      await page
+        .locator('[role="main"]')
+        .first()
+        .waitFor({ state: "attached", timeout: 12_000 });
+    } catch {
+      // Proceed to checkpoint detector
+    }
+    await sleep(randomInt(2200, 3400));
+  }
+
+  const cpCheck = await detectCheckpointOrRestriction(page);
+  if (cpCheck.detected) {
+    return {
+      posts: [],
+      profileName: null,
+      checkpointDetected: true,
+      checkpointReason:
+        cpCheck.reason || "Checkpoint terdeteksi saat membuka profil akun sendiri.",
+    };
+  }
+
+  let profileName: string | null = null;
+  try {
+    const headings = await page
+      .locator('[role="main"] h1')
+      .allInnerTexts()
+      .catch(() => [] as string[]);
+    for (const rawHeading of headings) {
+      const clean = rawHeading.replace(/\s+/g, " ").trim();
+      if (
+        clean.length >= 2 &&
+        clean.length <= 90 &&
+        !/^(notifications?|notifikasi|beranda|home|feed|kabar beranda)$/i.test(
+          clean
+        )
+      ) {
+        profileName = clean;
+        break;
+      }
+    }
+  } catch {
+    profileName = null;
+  }
+
+  const posts: ScrapedProfilePost[] = [];
+  const seenUrls = new Set<string>();
+
+  const collectVisiblePosts = async (): Promise<void> => {
+    const articleLocator = page.locator(
+      '[role="main"] div[role="article"], [role="main"] [aria-posinset]'
+    );
+    const totalCount = await articleLocator.count().catch(() => 0);
+    const inspectLimit = Math.min(totalCount, 24);
+
+    for (let i = 0; i < inspectLimit && posts.length < maxPosts; i++) {
+      const candidate = articleLocator.nth(i);
+      try {
+        const ariaLabel =
+          (await candidate.getAttribute("aria-label").catch(() => null)) || "";
+        if (
+          /^(?:comment|komentar|reply|balasan)\b/i.test(ariaLabel.trim())
+        ) {
+          continue;
+        }
+
+        const isNestedComment = await candidate
+          .evaluate((el) => {
+            const parentArticle = el.parentElement?.closest(
+              'div[role="article"], [aria-posinset]'
+            );
+            return Boolean(parentArticle);
+          })
+          .catch(() => false);
+        if (isNestedComment) continue;
+
+        const linksData = await candidate
+          .locator("a[href]")
+          .evaluateAll((anchors) =>
+            anchors.map((a) => ({
+              href: a.getAttribute("href") || "",
+              text: (a.textContent || "").replace(/\s+/g, " ").trim(),
+              aria: (a.getAttribute("aria-label") || "")
+                .replace(/\s+/g, " ")
+                .trim(),
+            }))
+          )
+          .catch(() => [] as Array<{ href: string; text: string; aria: string }>);
+
+        const hrefs = linksData.map((l) => l.href).filter(Boolean);
+        const postUrl = pickBestFacebookPostUrl(hrefs);
+        if (!postUrl || seenUrls.has(postUrl)) continue;
+
+        let ageLabel: string | null = null;
+        for (const item of linksData) {
+          const cleanedHref = cleanFacebookPostUrl(item.href);
+          if (!cleanedHref) continue;
+          const labelCandidate = item.text || item.aria;
+          if (labelCandidate && labelCandidate.length <= 40) {
+            ageLabel = labelCandidate;
+            break;
+          }
+        }
+
+        let caption = "";
+        const messageTexts = await candidate
+          .locator(
+            '[data-ad-rendering-role="story_message"], [data-ad-preview="message"]'
+          )
+          .allInnerTexts()
+          .catch(() => [] as string[]);
+        if (messageTexts.length > 0) {
+          caption = messageTexts.join("\n").replace(/\s+/g, " ").trim();
+        }
+        if (!caption) {
+          const fallbackText = await candidate
+            .innerText({ timeout: 2500 })
+            .catch(() => "");
+          caption = fallbackText.replace(/\s+/g, " ").trim().slice(0, 600);
+        }
+
+        seenUrls.add(postUrl);
+        posts.push({
+          postUrl,
+          caption: caption.slice(0, 800),
+          ageLabel,
+        });
+      } catch {
+        // Ignore transient detached/stale DOM nodes
+      }
+    }
+  };
+
+  await collectVisiblePosts();
+
+  for (let round = 0; round < 2 && posts.length < maxPosts; round++) {
+    await scrollFeedNaturally(page);
+    await sleep(randomInt(900, 1500));
+    await collectVisiblePosts();
+  }
+
+  return {
+    posts,
+    profileName,
+    checkpointDetected: false,
+  };
+}
+
+/**
+ * Best-effort permalink extractor right after publishing a post.
+ * Never throws; returns null if permalink cannot be reliably located.
+ */
+export async function resolveLatestPublishedPostUrl(
+  page: Page,
+  caption: string
+): Promise<string | null> {
+  try {
+    const directUrl = cleanFacebookPostUrl(page.url());
+    if (directUrl) {
+      return directUrl;
+    }
+
+    // 1. Quick scan on the current page (Home feed top post) without navigating away
+    const currentPageScan = await scrapeRecentOwnProfilePosts(page, {
+      maxPosts: 3,
+      navigateToProfile: false,
+    }).catch(() => null);
+
+    if (currentPageScan && !currentPageScan.checkpointDetected) {
+      for (const post of currentPageScan.posts) {
+        if (doesCaptionMatchPostText(caption, post.caption)) {
+          return post.postUrl;
+        }
+      }
+    }
+
+    // 2. Navigate to own profile (/me) and inspect the top 5 latest posts
+    const profileScan = await scrapeRecentOwnProfilePosts(page, {
+      maxPosts: 5,
+      navigateToProfile: true,
+    });
+    if (profileScan.checkpointDetected || profileScan.posts.length === 0) {
+      return null;
+    }
+
+    for (const post of profileScan.posts) {
+      if (doesCaptionMatchPostText(caption, post.caption)) {
+        return post.postUrl;
+      }
+    }
+
+    // 3. Fallback: if the very newest post on /me was posted moments ago, use its permalink
+    const newest = profileScan.posts[0];
+    if (newest && isFreshTimestampLabel(newest.ageLabel)) {
+      return newest.postUrl;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 }

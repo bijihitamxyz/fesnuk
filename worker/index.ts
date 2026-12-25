@@ -36,6 +36,16 @@ import {
   type FeedRejectionStats,
 } from "./facebook";
 import { runAutoPostWave } from "./autopost";
+import {
+  computeNextReplyPollAtMs,
+  deferDueRepliesOutsideActiveHours,
+  getAutoReplyQuotaStatus,
+  getNextPendingReplyTimestampMs,
+  hasDueReplyReadyNow,
+  isWithinWibActiveHours,
+  runAutoReplyDispatchPhase,
+  runAutoReplyScanPhase,
+} from "./reply";
 import { acquireWorkerLock, releaseWorkerLock } from "./lockfile";
 
 const BASE_SCROLL_ROUNDS_PER_CYCLE = 7;
@@ -58,10 +68,12 @@ let shuttingDown = false;
 let activeBrowser: Browser | null = null;
 let lastKnownEnabled = false;
 let lastKnownAutoPostEnabled = false;
+let lastKnownAutoReplyEnabled = false;
 let pendingImmediateStart = false;
-let lastCycleKind: "feed" | "autopost" | null = null;
+let lastCycleKind: "feed" | "autopost" | "reply" | null = null;
 let hasAcquiredWorkerLock = false;
 let nextRunAt: number | null = null;
+let nextReplyPollAt: number | null = null;
 let schedulerTimer: ReturnType<typeof setTimeout> | null = null;
 let controlPollerTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -123,18 +135,20 @@ async function triggerCheckpointEmergencyStop(
   reason: string
 ): Promise<void> {
   setNextRunAt(null);
+  nextReplyPollAt = null;
   const db = getDb();
   const appSettings = getAppSettings();
   const account = getPrimaryAccount();
   const screenshotPath = await captureWorkerScreenshot(page, "checkpoint");
 
-  // Disable worker & auto-post immediately without retry
+  // Disable worker, auto-post & auto-reply immediately without retry
   db.update(settings)
     .set({
       isEnabled: false,
       autoPostEnabled: false,
       autoPostTriggerNow: false,
       autoPostNextRunAt: null,
+      autoReplyEnabled: false,
     })
     .where(eq(settings.id, appSettings.id))
     .run();
@@ -895,6 +909,198 @@ function scheduleImmediateFollowUpIfNeeded(): void {
         void executeFeedCycle("dashboard-start");
       }
     }, 250);
+    return;
+  }
+
+  if (current.autoReplyEnabled && hasDueReplyReadyNow(current)) {
+    setTimeout(() => {
+      if (!shuttingDown && !isCycleRunning) {
+        void executeAutoReplyCycle({
+          runDispatch: true,
+          runScan: false,
+          triggerSource: "post-cycle-followup",
+        });
+      }
+    }, 250);
+  }
+}
+
+function extractOwnUserIdFromCookies(
+  cookies: ReadonlyArray<{ name: string; value: string }>
+): string | null {
+  for (const cookie of cookies) {
+    if (cookie.name === "c_user" && /^\d+$/.test(cookie.value.trim())) {
+      return cookie.value.trim();
+    }
+  }
+  return null;
+}
+
+async function executeAutoReplyCycle(options: {
+  runDispatch: boolean;
+  runScan: boolean;
+  triggerSource: string;
+}): Promise<void> {
+  if (isCycleRunning || shuttingDown) return;
+  if (!options.runDispatch && !options.runScan) return;
+  isCycleRunning = true;
+
+  let context: BrowserContext | null = null;
+  let page: Page | null = null;
+
+  try {
+    const appSettings = getAppSettings();
+    const account = getPrimaryAccount();
+
+    if (!appSettings.autoReplyEnabled) {
+      nextReplyPollAt = null;
+      return;
+    }
+
+    if (account.status === "CHECKPOINT") {
+      nextReplyPollAt = null;
+      return;
+    }
+
+    if (!account.cookiesEncrypted) {
+      const nextPoll = computeNextReplyPollAtMs(
+        appSettings.autoReplyPollMinMinutes,
+        appSettings.autoReplyPollMaxMinutes
+      );
+      nextReplyPollAt = nextPoll.nextPollAtMs;
+      appendActivityLog({
+        level: "ERROR",
+        message:
+          "Auto-Reply tidak dapat berjalan karena cookies akun Facebook belum tersimpan.",
+      });
+      return;
+    }
+
+    const decryptedCookiesJson = decryptSecret(account.cookiesEncrypted);
+    const normalizedCookies =
+      parseAndNormalizeFacebookCookies(decryptedCookiesJson);
+    const ownUserId = extractOwnUserIdFromCookies(normalizedCookies);
+    const proxyConfig = parsePlaywrightProxy(account.proxyUrl);
+
+    const headlessResolution = resolvePlaywrightHeadless({
+      defaultHeadless: false,
+    });
+    const headless = headlessResolution.headless;
+    if (
+      headlessResolution.fallbackToHeadless &&
+      headlessResolution.fallbackReason
+    ) {
+      console.warn(`[fb-worker] ${headlessResolution.fallbackReason}`);
+    }
+
+    updateAccountStatus("RUNNING", null);
+
+    const executablePath =
+      process.env.CHROMIUM_EXECUTABLE_PATH?.trim() || undefined;
+    activeBrowser = await chromium.launch(
+      buildChromiumLaunchOptions({
+        headless,
+        executablePath,
+      })
+    );
+
+    context = await activeBrowser.newContext(
+      buildStealthContextOptions({ proxy: proxyConfig })
+    );
+    await applyPlaywrightStealth(context);
+
+    await context.addCookies(normalizedCookies);
+    page = await context.newPage();
+
+    // 1. Fase Balas (maks 1 komentar jatuh tempo per siklus)
+    if (options.runDispatch && !shuttingDown && getAppSettings().autoReplyEnabled) {
+      const dispatchRes = await runAutoReplyDispatchPhase({
+        page,
+        appSettings: getAppSettings(),
+        onCheckpoint: triggerCheckpointEmergencyStop,
+      });
+      if (dispatchRes.checkpointDetected) {
+        return;
+      }
+    }
+
+    // 2. Fase Scan (jika cooldown polling acak tercapai)
+    if (options.runScan && !shuttingDown && getAppSettings().autoReplyEnabled) {
+      const liveSettings = getAppSettings();
+      const liveAccount = getPrimaryAccount();
+      const scanRes = await runAutoReplyScanPhase({
+        page,
+        appSettings: liveSettings,
+        account: liveAccount,
+        ownUserId,
+        onCheckpoint: triggerCheckpointEmergencyStop,
+      });
+      if (scanRes.checkpointDetected) {
+        return;
+      }
+
+      const nextPoll = computeNextReplyPollAtMs(
+        liveSettings.autoReplyPollMinMinutes,
+        liveSettings.autoReplyPollMaxMinutes
+      );
+      nextReplyPollAt = nextPoll.nextPollAtMs;
+    }
+
+    const latestSettings = getAppSettings();
+    const latestAccount = getPrimaryAccount();
+    if (latestAccount.status !== "CHECKPOINT") {
+      updateAccountStatus(
+        latestSettings.isEnabled ||
+          latestSettings.autoPostEnabled ||
+          latestSettings.autoReplyEnabled
+          ? "IDLE"
+          : "STOPPED",
+        null
+      );
+    }
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const screenshotPath = page
+      ? await captureWorkerScreenshot(page, "autoreply-error")
+      : null;
+
+    const latestSettings = getAppSettings();
+    const latestAccount = getPrimaryAccount();
+    if (options.runScan && latestSettings.autoReplyEnabled) {
+      const nextPoll = computeNextReplyPollAtMs(
+        latestSettings.autoReplyPollMinMinutes,
+        latestSettings.autoReplyPollMaxMinutes
+      );
+      nextReplyPollAt = nextPoll.nextPollAtMs;
+    }
+    if (latestAccount.status !== "CHECKPOINT") {
+      updateAccountStatus(
+        latestSettings.isEnabled ||
+          latestSettings.autoPostEnabled ||
+          latestSettings.autoReplyEnabled
+          ? "IDLE"
+          : "STOPPED",
+        errMsg
+      );
+    }
+
+    appendActivityLog({
+      level: "ERROR",
+      message: `Kesalahan pada siklus Auto-Reply (${options.triggerSource}): ${errMsg}`,
+      screenshotPath,
+    });
+  } finally {
+    if (context) {
+      await context.close().catch(() => undefined);
+    }
+    if (activeBrowser) {
+      await activeBrowser.close().catch(() => undefined);
+      activeBrowser = null;
+    }
+    isCycleRunning = false;
+    lastCycleKind = "reply";
+
+    scheduleImmediateFollowUpIfNeeded();
   }
 }
 
@@ -1070,15 +1276,20 @@ async function bootstrapWorkerDaemon(): Promise<void> {
   const initialAccount = getPrimaryAccount();
   lastKnownEnabled = initialSettings.isEnabled;
   lastKnownAutoPostEnabled = initialSettings.autoPostEnabled;
+  lastKnownAutoReplyEnabled = initialSettings.autoReplyEnabled;
 
   if (!initialSettings.isEnabled) {
     setNextRunAt(null);
-    if (initialAccount.status === "RUNNING" || initialAccount.status === "IDLE") {
+    if (
+      !initialSettings.autoPostEnabled &&
+      !initialSettings.autoReplyEnabled &&
+      (initialAccount.status === "RUNNING" || initialAccount.status === "IDLE")
+    ) {
       updateAccountStatus("STOPPED", null);
     }
   }
 
-  // Scheduler dinamis berbasis nextRunAt & autoPostNextRunAt secara bergantian (sequential)
+  // Scheduler dinamis berbasis nextRunAt, autoPostNextRunAt, & Auto-Reply (scan + balas) secara bergantian (1 browser)
   const scheduleNextEvaluation = (): void => {
     if (shuttingDown) return;
     let pollMs = randomInt(SCHEDULER_CHECK_MIN_MS, SCHEDULER_CHECK_MAX_MS);
@@ -1094,6 +1305,23 @@ async function bootstrapWorkerDaemon(): Promise<void> {
       currentSettings.autoPostNextRunAt !== null
     ) {
       candidateDeadlines.push(currentSettings.autoPostNextRunAt);
+    }
+    if (currentSettings.autoReplyEnabled) {
+      const withinReplyHours = isWithinWibActiveHours(
+        nowMs,
+        currentSettings.autoReplyActiveStartHour,
+        currentSettings.autoReplyActiveEndHour
+      );
+      if (nextReplyPollAt !== null && (withinReplyHours || nextReplyPollAt > nowMs)) {
+        candidateDeadlines.push(nextReplyPollAt);
+      }
+      const nextPendingReplyMs = getNextPendingReplyTimestampMs();
+      if (nextPendingReplyMs !== null) {
+        const quotaOk = getAutoReplyQuotaStatus(currentSettings, nowMs).canReplyNow;
+        if (nextPendingReplyMs > nowMs || (withinReplyHours && quotaOk)) {
+          candidateDeadlines.push(nextPendingReplyMs);
+        }
+      }
     }
 
     if (candidateDeadlines.length > 0) {
@@ -1124,19 +1352,55 @@ async function bootstrapWorkerDaemon(): Promise<void> {
           const feedDue =
             current.isEnabled && (nextRunAt === null || now >= nextRunAt);
 
+          if (current.autoReplyEnabled) {
+            deferDueRepliesOutsideActiveHours(current, now);
+          }
+
+          const replyDispatchDue = hasDueReplyReadyNow(current, now);
+          const replyScanDue =
+            current.autoReplyEnabled &&
+            isWithinWibActiveHours(
+              now,
+              current.autoReplyActiveStartHour,
+              current.autoReplyActiveEndHour
+            ) &&
+            (nextReplyPollAt === null || now >= nextReplyPollAt);
+          const replyDue = replyDispatchDue || replyScanDue;
+
           if (manualAutoPost) {
             void executeAutoPostCycle("manual-trigger");
-          } else if (feedDue && scheduledAutoPostDue) {
-            // Bergantian (sequential) agar tidak pernah membuka 2 browser sekaligus
-            if (lastCycleKind === "feed") {
+          } else {
+            // Rotasi sequential agar 1 browser tidak saling menahan antara feed, autopost, dan reply
+            const dueOrder: Array<"feed" | "autopost" | "reply"> =
+              lastCycleKind === "feed"
+                ? ["reply", "autopost", "feed"]
+                : lastCycleKind === "autopost"
+                  ? ["reply", "feed", "autopost"]
+                  : ["feed", "autopost", "reply"];
+
+            const dueMap = {
+              feed: feedDue,
+              autopost: scheduledAutoPostDue,
+              reply: replyDue,
+            };
+
+            const nextKind = dueOrder.find((kind) => dueMap[kind]);
+            if (nextKind === "autopost") {
               void executeAutoPostCycle("scheduled-wave");
-            } else {
+            } else if (nextKind === "feed") {
               void executeFeedCycle("dynamic-schedule");
+            } else if (nextKind === "reply") {
+              void executeAutoReplyCycle({
+                runDispatch: replyDispatchDue,
+                runScan: replyScanDue,
+                triggerSource:
+                  replyDispatchDue && replyScanDue
+                    ? "scheduled-reply-and-scan"
+                    : replyDispatchDue
+                      ? "scheduled-reply"
+                      : "scheduled-scan",
+              });
             }
-          } else if (scheduledAutoPostDue) {
-            void executeAutoPostCycle("scheduled-wave");
-          } else if (feedDue) {
-            void executeFeedCycle("dynamic-schedule");
           }
         }
       }
@@ -1146,7 +1410,7 @@ async function bootstrapWorkerDaemon(): Promise<void> {
   };
   scheduleNextEvaluation();
 
-  // Poller ringan agar tombol Start / Stop & Pemicu Manual Auto-Post di Dashboard direspons instan
+  // Poller ringan agar tombol Start / Stop & Pemicu Manual Auto-Post / Auto-Reply di Dashboard direspons instan
   controlPollerTimer = setInterval(() => {
     if (shuttingDown) return;
     const current = getAppSettings();
@@ -1164,7 +1428,12 @@ async function bootstrapWorkerDaemon(): Promise<void> {
       lastKnownEnabled = false;
       pendingImmediateStart = false;
       setNextRunAt(null);
-      if (!isCycleRunning && account.status !== "CHECKPOINT") {
+      if (
+        !isCycleRunning &&
+        !current.autoPostEnabled &&
+        !current.autoReplyEnabled &&
+        account.status !== "CHECKPOINT"
+      ) {
         updateAccountStatus("STOPPED", null);
       }
     }
@@ -1181,6 +1450,30 @@ async function bootstrapWorkerDaemon(): Promise<void> {
       }
     } else if (!current.autoPostEnabled && lastKnownAutoPostEnabled) {
       lastKnownAutoPostEnabled = false;
+    }
+
+    if (current.autoReplyEnabled && !lastKnownAutoReplyEnabled) {
+      lastKnownAutoReplyEnabled = true;
+      nextReplyPollAt = null;
+      if (!isCycleRunning && account.status !== "CHECKPOINT") {
+        const now = Date.now();
+        const canDispatch = hasDueReplyReadyNow(current, now);
+        const canScan = isWithinWibActiveHours(
+          now,
+          current.autoReplyActiveStartHour,
+          current.autoReplyActiveEndHour
+        );
+        if (canDispatch || canScan) {
+          void executeAutoReplyCycle({
+            runDispatch: canDispatch,
+            runScan: canScan,
+            triggerSource: "dashboard-enable",
+          });
+        }
+      }
+    } else if (!current.autoReplyEnabled && lastKnownAutoReplyEnabled) {
+      lastKnownAutoReplyEnabled = false;
+      nextReplyPollAt = null;
     }
 
     if (
@@ -1204,6 +1497,21 @@ async function bootstrapWorkerDaemon(): Promise<void> {
         Date.now() >= initialSettings.autoPostNextRunAt)
     ) {
       void executeAutoPostCycle("startup");
+    } else if (initialSettings.autoReplyEnabled) {
+      const now = Date.now();
+      const canDispatch = hasDueReplyReadyNow(initialSettings, now);
+      const canScan = isWithinWibActiveHours(
+        now,
+        initialSettings.autoReplyActiveStartHour,
+        initialSettings.autoReplyActiveEndHour
+      );
+      if (canDispatch || canScan) {
+        void executeAutoReplyCycle({
+          runDispatch: canDispatch,
+          runScan: canScan,
+          triggerSource: "startup",
+        });
+      }
     }
   }
 }

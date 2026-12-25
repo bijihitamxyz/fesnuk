@@ -4,6 +4,7 @@ import {
   AUTO_POST_CAPTION_STYLES,
   AUTO_POST_IMAGE_PROVIDERS,
   AUTO_POST_IMAGE_STYLES,
+  AUTO_REPLY_SOURCES,
   FALLBACK_ACTIONS,
   LLM_PROVIDERS,
   LOG_LEVELS,
@@ -379,6 +380,119 @@ export const autoPostCategoryItemSchema = z
     enabled: item.enabled,
   }));
 
+const autoReplySettingsShape = {
+  autoReplyEnabled: z.boolean(),
+  autoReplySource: z.enum(AUTO_REPLY_SOURCES),
+  autoReplyMaxPostAgeHours: z.coerce
+    .number()
+    .int("Batas umur postingan harus bilangan bulat (jam).")
+    .min(1, "Batas umur postingan minimal 1 jam.")
+    .max(336, "Batas umur postingan maksimal 336 jam."),
+  autoReplyPollMinMinutes: z.coerce
+    .number()
+    .int("Interval polling minimum harus bilangan bulat (menit).")
+    .min(1, "Interval polling minimum minimal 1 menit.")
+    .max(720, "Interval polling minimum maksimal 720 menit."),
+  autoReplyPollMaxMinutes: z.coerce
+    .number()
+    .int("Interval polling maksimum harus bilangan bulat (menit).")
+    .min(1, "Interval polling maksimum minimal 1 menit.")
+    .max(1440, "Interval polling maksimum maksimal 1440 menit."),
+  autoReplyDelayMinMinutes: z.coerce
+    .number()
+    .int("Tunda balas minimum harus bilangan bulat (menit).")
+    .min(0, "Tunda balas minimum tidak boleh negatif.")
+    .max(360, "Tunda balas minimum maksimal 360 menit."),
+  autoReplyDelayMaxMinutes: z.coerce
+    .number()
+    .int("Tunda balas maksimum harus bilangan bulat (menit).")
+    .min(0, "Tunda balas maksimum tidak boleh negatif.")
+    .max(720, "Tunda balas maksimum maksimal 720 menit."),
+  autoReplyMaxPerHour: z.coerce
+    .number()
+    .int("Kuota per jam harus bilangan bulat.")
+    .min(1, "Kuota per jam minimal 1.")
+    .max(100, "Kuota per jam maksimal 100."),
+  autoReplyMaxPerDay: z.coerce
+    .number()
+    .int("Kuota harian harus bilangan bulat.")
+    .min(1, "Kuota harian minimal 1.")
+    .max(500, "Kuota harian maksimal 500."),
+  autoReplyLikeOnlyChance: z.coerce
+    .number()
+    .int("Peluang Like-only harus bilangan bulat (%).")
+    .min(0, "Peluang Like-only minimal 0%.")
+    .max(100, "Peluang Like-only maksimal 100%."),
+  autoReplyActiveStartHour: z.coerce
+    .number()
+    .int("Jam mulai aktif WIB harus bilangan bulat (0–23).")
+    .min(0, "Jam mulai aktif minimal 0.")
+    .max(23, "Jam mulai aktif maksimal 23."),
+  autoReplyActiveEndHour: z.coerce
+    .number()
+    .int("Jam selesai aktif WIB harus bilangan bulat (0–23).")
+    .min(0, "Jam selesai aktif minimal 0.")
+    .max(23, "Jam selesai aktif maksimal 23."),
+};
+
+function refineAutoReplyCrossFields(
+  data: Partial<{
+    autoReplyPollMinMinutes: number;
+    autoReplyPollMaxMinutes: number;
+    autoReplyDelayMinMinutes: number;
+    autoReplyDelayMaxMinutes: number;
+    autoReplyMaxPerHour: number;
+    autoReplyMaxPerDay: number;
+  }>,
+  ctx: z.RefinementCtx
+) {
+  if (
+    data.autoReplyPollMinMinutes !== undefined &&
+    data.autoReplyPollMaxMinutes !== undefined &&
+    data.autoReplyPollMaxMinutes < data.autoReplyPollMinMinutes
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "Interval polling maksimum harus lebih besar atau sama dengan minimum.",
+      path: ["autoReplyPollMaxMinutes"],
+    });
+  }
+  if (
+    data.autoReplyDelayMinMinutes !== undefined &&
+    data.autoReplyDelayMaxMinutes !== undefined &&
+    data.autoReplyDelayMaxMinutes < data.autoReplyDelayMinMinutes
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "Tunda balas maksimum harus lebih besar atau sama dengan minimum.",
+      path: ["autoReplyDelayMaxMinutes"],
+    });
+  }
+  if (
+    data.autoReplyMaxPerHour !== undefined &&
+    data.autoReplyMaxPerDay !== undefined &&
+    data.autoReplyMaxPerDay < data.autoReplyMaxPerHour
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "Kuota harian harus lebih besar atau sama dengan kuota per jam.",
+      path: ["autoReplyMaxPerDay"],
+    });
+  }
+}
+
+export const autoReplySettingsUpdateSchema = z
+  .object(autoReplySettingsShape)
+  .superRefine(refineAutoReplyCrossFields);
+
+export const autoReplySettingsPartialSchema = z
+  .object(autoReplySettingsShape)
+  .partial()
+  .superRefine(refineAutoReplyCrossFields);
+
 export const autoPostSettingsUpdateSchema = z
   .object({
     autoPostEnabled: z.boolean(),
@@ -453,6 +567,26 @@ export const autoPostSettingsUpdateSchema = z
       .optional()
       .nullable()
       .transform((val) => (val && val.length > 0 ? val : "gpt-image-1")),
+    autoReplyEnabled: autoReplySettingsShape.autoReplyEnabled.optional(),
+    autoReplySource: autoReplySettingsShape.autoReplySource.optional(),
+    autoReplyMaxPostAgeHours:
+      autoReplySettingsShape.autoReplyMaxPostAgeHours.optional(),
+    autoReplyPollMinMinutes:
+      autoReplySettingsShape.autoReplyPollMinMinutes.optional(),
+    autoReplyPollMaxMinutes:
+      autoReplySettingsShape.autoReplyPollMaxMinutes.optional(),
+    autoReplyDelayMinMinutes:
+      autoReplySettingsShape.autoReplyDelayMinMinutes.optional(),
+    autoReplyDelayMaxMinutes:
+      autoReplySettingsShape.autoReplyDelayMaxMinutes.optional(),
+    autoReplyMaxPerHour: autoReplySettingsShape.autoReplyMaxPerHour.optional(),
+    autoReplyMaxPerDay: autoReplySettingsShape.autoReplyMaxPerDay.optional(),
+    autoReplyLikeOnlyChance:
+      autoReplySettingsShape.autoReplyLikeOnlyChance.optional(),
+    autoReplyActiveStartHour:
+      autoReplySettingsShape.autoReplyActiveStartHour.optional(),
+    autoReplyActiveEndHour:
+      autoReplySettingsShape.autoReplyActiveEndHour.optional(),
   })
   .superRefine((data, ctx) => {
     if (data.autoPostCooldownMaxHours < data.autoPostCooldownMinHours) {
@@ -462,6 +596,8 @@ export const autoPostSettingsUpdateSchema = z
         path: ["autoPostCooldownMaxHours"],
       });
     }
+
+    refineAutoReplyCrossFields(data, ctx);
 
     if (data.autoPostGroupUrls) {
       const lines = data.autoPostGroupUrls.split("\n");

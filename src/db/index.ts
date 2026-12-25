@@ -98,21 +98,87 @@ const SETTINGS_MIGRATION_COLUMNS: ReadonlyArray<{
   { name: "skip_sponsored", definition: "INTEGER NOT NULL DEFAULT 1" },
   { name: "skip_groups", definition: "INTEGER NOT NULL DEFAULT 0" },
   { name: "skip_pages", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "auto_reply_enabled", definition: "INTEGER NOT NULL DEFAULT 0" },
+  {
+    name: "auto_reply_source",
+    definition: "TEXT NOT NULL DEFAULT 'autopost_only'",
+  },
+  {
+    name: "auto_reply_max_post_age_hours",
+    definition: "INTEGER NOT NULL DEFAULT 48",
+  },
+  {
+    name: "auto_reply_poll_min_minutes",
+    definition: "INTEGER NOT NULL DEFAULT 15",
+  },
+  {
+    name: "auto_reply_poll_max_minutes",
+    definition: "INTEGER NOT NULL DEFAULT 35",
+  },
+  {
+    name: "auto_reply_delay_min_minutes",
+    definition: "INTEGER NOT NULL DEFAULT 3",
+  },
+  {
+    name: "auto_reply_delay_max_minutes",
+    definition: "INTEGER NOT NULL DEFAULT 18",
+  },
+  {
+    name: "auto_reply_max_per_hour",
+    definition: "INTEGER NOT NULL DEFAULT 12",
+  },
+  {
+    name: "auto_reply_max_per_day",
+    definition: "INTEGER NOT NULL DEFAULT 40",
+  },
+  {
+    name: "auto_reply_like_only_chance",
+    definition: "INTEGER NOT NULL DEFAULT 20",
+  },
+  {
+    name: "auto_reply_active_start_hour",
+    definition: "INTEGER NOT NULL DEFAULT 7",
+  },
+  {
+    name: "auto_reply_active_end_hour",
+    definition: "INTEGER NOT NULL DEFAULT 23",
+  },
 ];
 
-function ensureSettingsColumns(sqlite: Database.Database): void {
+const AUTO_POST_HISTORY_MIGRATION_COLUMNS: ReadonlyArray<{
+  name: string;
+  definition: string;
+}> = [{ name: "post_url", definition: "TEXT" }];
+
+function ensureTableColumns(
+  sqlite: Database.Database,
+  tableName: string,
+  columns: ReadonlyArray<{ name: string; definition: string }>
+): void {
   const existingCols = sqlite
-    .prepare("PRAGMA table_info(settings)")
+    .prepare(`PRAGMA table_info(${tableName})`)
     .all() as Array<{ name: string }>;
   const existingSet = new Set(existingCols.map((col) => col.name));
 
-  for (const col of SETTINGS_MIGRATION_COLUMNS) {
+  for (const col of columns) {
     if (!existingSet.has(col.name)) {
       sqlite.exec(
-        `ALTER TABLE settings ADD COLUMN ${col.name} ${col.definition}`
+        `ALTER TABLE ${tableName} ADD COLUMN ${col.name} ${col.definition}`
       );
     }
   }
+}
+
+function ensureSettingsColumns(sqlite: Database.Database): void {
+  ensureTableColumns(sqlite, "settings", SETTINGS_MIGRATION_COLUMNS);
+}
+
+function ensureAutoPostHistoryColumns(sqlite: Database.Database): void {
+  ensureTableColumns(
+    sqlite,
+    "auto_post_history",
+    AUTO_POST_HISTORY_MIGRATION_COLUMNS
+  );
 }
 
 function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
@@ -171,7 +237,19 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       auto_post_trigger_now INTEGER NOT NULL DEFAULT 0,
       skip_sponsored INTEGER NOT NULL DEFAULT 1,
       skip_groups INTEGER NOT NULL DEFAULT 0,
-      skip_pages INTEGER NOT NULL DEFAULT 0
+      skip_pages INTEGER NOT NULL DEFAULT 0,
+      auto_reply_enabled INTEGER NOT NULL DEFAULT 0,
+      auto_reply_source TEXT NOT NULL DEFAULT 'autopost_only',
+      auto_reply_max_post_age_hours INTEGER NOT NULL DEFAULT 48,
+      auto_reply_poll_min_minutes INTEGER NOT NULL DEFAULT 15,
+      auto_reply_poll_max_minutes INTEGER NOT NULL DEFAULT 35,
+      auto_reply_delay_min_minutes INTEGER NOT NULL DEFAULT 3,
+      auto_reply_delay_max_minutes INTEGER NOT NULL DEFAULT 18,
+      auto_reply_max_per_hour INTEGER NOT NULL DEFAULT 12,
+      auto_reply_max_per_day INTEGER NOT NULL DEFAULT 40,
+      auto_reply_like_only_chance INTEGER NOT NULL DEFAULT 20,
+      auto_reply_active_start_hour INTEGER NOT NULL DEFAULT 7,
+      auto_reply_active_end_hour INTEGER NOT NULL DEFAULT 23
     );
 
     CREATE TABLE IF NOT EXISTS llm_configs (
@@ -220,6 +298,7 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
       caption TEXT NOT NULL,
       image_prompt TEXT NOT NULL,
       image_filename TEXT,
+      post_url TEXT,
       status TEXT NOT NULL,
       error_message TEXT,
       created_at TEXT NOT NULL
@@ -227,9 +306,34 @@ function bootstrapSchemaAndDefaults(sqlite: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_auto_post_history_created_at
       ON auto_post_history(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS replied_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      auto_post_id INTEGER,
+      post_url TEXT NOT NULL,
+      post_caption TEXT,
+      comment_fingerprint TEXT NOT NULL UNIQUE,
+      author_name TEXT NOT NULL,
+      comment_text TEXT NOT NULL,
+      reply_text TEXT,
+      detected_lang TEXT NOT NULL DEFAULT 'auto',
+      status TEXT NOT NULL,
+      scheduled_reply_at TEXT,
+      replied_at TEXT,
+      error_message TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_replied_comments_status_scheduled
+      ON replied_comments(status, scheduled_reply_at);
+    CREATE INDEX IF NOT EXISTS idx_replied_comments_replied_at
+      ON replied_comments(replied_at);
+    CREATE INDEX IF NOT EXISTS idx_replied_comments_post_url
+      ON replied_comments(post_url);
   `);
 
   ensureSettingsColumns(sqlite);
+  ensureAutoPostHistoryColumns(sqlite);
 
   const now = new Date().toISOString();
 
@@ -378,6 +482,18 @@ export function getAppSettings(): schema.SettingsRow {
       skipSponsored: true,
       skipGroups: false,
       skipPages: false,
+      autoReplyEnabled: false,
+      autoReplySource: "autopost_only",
+      autoReplyMaxPostAgeHours: 48,
+      autoReplyPollMinMinutes: 15,
+      autoReplyPollMaxMinutes: 35,
+      autoReplyDelayMinMinutes: 3,
+      autoReplyDelayMaxMinutes: 18,
+      autoReplyMaxPerHour: 12,
+      autoReplyMaxPerDay: 40,
+      autoReplyLikeOnlyChance: 20,
+      autoReplyActiveStartHour: 7,
+      autoReplyActiveEndHour: 23,
     })
     .run();
   return database.select().from(schema.settings).limit(1).get()!;

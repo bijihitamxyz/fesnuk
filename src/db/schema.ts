@@ -107,6 +107,24 @@ export const DEFAULT_AUTO_POST_CATEGORIES_JSON = JSON.stringify(
 export const AUTO_POST_STATUSES = ["POSTED", "FAILED"] as const;
 export type AutoPostStatus = (typeof AUTO_POST_STATUSES)[number];
 
+export const AUTO_REPLY_SOURCES = [
+  "autopost_only",
+  "autopost_and_profile",
+] as const;
+export type AutoReplySource = (typeof AUTO_REPLY_SOURCES)[number];
+
+export const REPLIED_COMMENT_LANGS = ["en", "id", "auto"] as const;
+export type RepliedCommentLang = (typeof REPLIED_COMMENT_LANGS)[number];
+
+export const REPLIED_COMMENT_STATUSES = [
+  "QUEUED",
+  "REPLIED",
+  "LIKED_ONLY",
+  "SKIPPED",
+  "FAILED",
+] as const;
+export type RepliedCommentStatus = (typeof REPLIED_COMMENT_STATUSES)[number];
+
 export const accounts = sqliteTable("accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull().default("Akun Facebook Personal"),
@@ -211,6 +229,42 @@ export const settings = sqliteTable("settings", {
   skipPages: integer("skip_pages", { mode: "boolean" })
     .notNull()
     .default(false),
+  autoReplyEnabled: integer("auto_reply_enabled", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  autoReplySource: text("auto_reply_source", { enum: AUTO_REPLY_SOURCES })
+    .notNull()
+    .default("autopost_only"),
+  autoReplyMaxPostAgeHours: integer("auto_reply_max_post_age_hours")
+    .notNull()
+    .default(48),
+  autoReplyPollMinMinutes: integer("auto_reply_poll_min_minutes")
+    .notNull()
+    .default(15),
+  autoReplyPollMaxMinutes: integer("auto_reply_poll_max_minutes")
+    .notNull()
+    .default(35),
+  autoReplyDelayMinMinutes: integer("auto_reply_delay_min_minutes")
+    .notNull()
+    .default(3),
+  autoReplyDelayMaxMinutes: integer("auto_reply_delay_max_minutes")
+    .notNull()
+    .default(18),
+  autoReplyMaxPerHour: integer("auto_reply_max_per_hour")
+    .notNull()
+    .default(12),
+  autoReplyMaxPerDay: integer("auto_reply_max_per_day")
+    .notNull()
+    .default(40),
+  autoReplyLikeOnlyChance: integer("auto_reply_like_only_chance")
+    .notNull()
+    .default(20),
+  autoReplyActiveStartHour: integer("auto_reply_active_start_hour")
+    .notNull()
+    .default(7),
+  autoReplyActiveEndHour: integer("auto_reply_active_end_hour")
+    .notNull()
+    .default(23),
 });
 
 export const llmConfigs = sqliteTable("llm_configs", {
@@ -261,7 +315,27 @@ export const autoPostHistory = sqliteTable("auto_post_history", {
   caption: text("caption").notNull(),
   imagePrompt: text("image_prompt").notNull(),
   imageFilename: text("image_filename"),
+  postUrl: text("post_url"),
   status: text("status", { enum: AUTO_POST_STATUSES }).notNull(),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const repliedComments = sqliteTable("replied_comments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  autoPostId: integer("auto_post_id"),
+  postUrl: text("post_url").notNull(),
+  postCaption: text("post_caption"),
+  commentFingerprint: text("comment_fingerprint").notNull().unique(),
+  authorName: text("author_name").notNull(),
+  commentText: text("comment_text").notNull(),
+  replyText: text("reply_text"),
+  detectedLang: text("detected_lang", { enum: REPLIED_COMMENT_LANGS })
+    .notNull()
+    .default("auto"),
+  status: text("status", { enum: REPLIED_COMMENT_STATUSES }).notNull(),
+  scheduledReplyAt: text("scheduled_reply_at"),
+  repliedAt: text("replied_at"),
   errorMessage: text("error_message"),
   createdAt: text("created_at").notNull(),
 });
@@ -273,3 +347,5 @@ export type LlmConfigRow = typeof llmConfigs.$inferSelect;
 export type InteractedPostRow = typeof interactedPosts.$inferSelect;
 export type ActivityLogRow = typeof activityLogs.$inferSelect;
 export type AutoPostHistoryRow = typeof autoPostHistory.$inferSelect;
+export type RepliedCommentRow = typeof repliedComments.$inferSelect;
+export type NewRepliedCommentRow = typeof repliedComments.$inferInsert;

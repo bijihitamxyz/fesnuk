@@ -31,6 +31,7 @@ import {
   captureWorkerScreenshot,
   publishFacebookPhotoPost,
   randomInt,
+  resolveLatestPublishedPostUrl,
   scrapeFacebookSearchOrGroupPosts,
   sleep,
   type ScrapedFacebookCandidate,
@@ -58,6 +59,7 @@ export interface AutoPostWaveResult {
   status: "POSTED" | "FAILED";
   topic: string;
   imageFilename: string | null;
+  postUrl: string | null;
   errorMessage: string | null;
   nextRunAtMs: number | null;
   cooldownMinutes: number | null;
@@ -679,6 +681,7 @@ function recordAutoPostHistory(entry: {
   caption: string;
   imagePrompt: string;
   imageFilename: string | null;
+  postUrl?: string | null;
   status: "POSTED" | "FAILED";
   errorMessage: string | null;
 }): void {
@@ -690,6 +693,7 @@ function recordAutoPostHistory(entry: {
       caption: entry.caption,
       imagePrompt: entry.imagePrompt,
       imageFilename: entry.imageFilename,
+      postUrl: entry.postUrl ?? null,
       status: entry.status,
       errorMessage: entry.errorMessage,
       createdAt: new Date().toISOString(),
@@ -895,6 +899,7 @@ export async function runAutoPostWave(params: {
             status: "FAILED",
             topic: "(Checkpoint)",
             imageFilename: null,
+            postUrl: null,
             errorMessage: searchRes.checkpointReason || "Checkpoint terdeteksi.",
             nextRunAtMs: null,
             cooldownMinutes: null,
@@ -932,6 +937,7 @@ export async function runAutoPostWave(params: {
             status: "FAILED",
             topic: "(Checkpoint)",
             imageFilename: null,
+            postUrl: null,
             errorMessage: groupRes.checkpointReason || "Checkpoint terdeteksi.",
             nextRunAtMs: null,
             cooldownMinutes: null,
@@ -1052,6 +1058,7 @@ export async function runAutoPostWave(params: {
         status: "FAILED",
         topic: generatedTopic,
         imageFilename: savedImageFilename,
+        postUrl: null,
         errorMessage: publishRes.reason || "Checkpoint terdeteksi.",
         nextRunAtMs: null,
         cooldownMinutes: null,
@@ -1064,13 +1071,20 @@ export async function runAutoPostWave(params: {
       );
     }
 
-    // 2e. Log success & schedule random cooldown (minHours..maxHours in minutes)
+    // 2e. Best-effort capture permalink of the newly published post (never fails POSTED status)
+    const publishedPostUrl = await resolveLatestPublishedPostUrl(
+      page,
+      generatedCaption
+    ).catch(() => null);
+
+    // 2f. Log success & schedule random cooldown (minHours..maxHours in minutes)
     recordAutoPostHistory({
       location,
       topic: generatedTopic,
       caption: generatedCaption,
       imagePrompt: generatedImagePrompt,
       imageFilename: savedImageFilename,
+      postUrl: publishedPostUrl,
       status: "POSTED",
       errorMessage: null,
     });
@@ -1094,9 +1108,14 @@ export async function runAutoPostWave(params: {
         ? ` Gelombang Auto-Post berikutnya dalam ±${cooldownMinutes} menit.`
         : " (Mode tes 1x; Auto-Post terjadwal nonaktif).";
 
+    const permalinkInfo = publishedPostUrl
+      ? " Permalink berhasil disimpan."
+      : " (Permalink tidak tertangkap, status tetap POSTED).";
+
     appendActivityLog({
       level: "INFO",
-      message: `Auto-Post BERHASIL dipublikasikan: "${generatedTopic}" (${location}).${cooldownInfo}`,
+      message: `Auto-Post BERHASIL dipublikasikan: "${generatedTopic}" (${location}).${permalinkInfo}${cooldownInfo}`,
+      postUrl: publishedPostUrl,
     });
 
     return {
@@ -1105,6 +1124,7 @@ export async function runAutoPostWave(params: {
       status: "POSTED",
       topic: generatedTopic,
       imageFilename: savedImageFilename,
+      postUrl: publishedPostUrl,
       errorMessage: null,
       nextRunAtMs,
       cooldownMinutes,
@@ -1122,6 +1142,7 @@ export async function runAutoPostWave(params: {
       caption: generatedCaption,
       imagePrompt: generatedImagePrompt,
       imageFilename: savedImageFilename,
+      postUrl: null,
       status: "FAILED",
       errorMessage,
     });
@@ -1147,6 +1168,7 @@ export async function runAutoPostWave(params: {
       status: "FAILED",
       topic: generatedTopic,
       imageFilename: savedImageFilename,
+      postUrl: null,
       errorMessage,
       nextRunAtMs,
       cooldownMinutes,

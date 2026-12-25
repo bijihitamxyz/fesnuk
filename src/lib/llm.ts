@@ -103,6 +103,34 @@ export type GenerateCommentResult =
       reason: string;
     };
 
+export interface GenerateCommentReplyInput {
+  postCaption?: string | null;
+  commentAuthor?: string | null;
+  commentText: string;
+  recentReplies?: ReadonlyArray<string>;
+}
+
+export type GenerateCommentReplyResult =
+  | {
+      status: "REPLY";
+      replyText: string;
+      provider: LlmProvider;
+      model: string;
+      usedFallback: boolean;
+      warning?: string;
+      detectedLang: DetectedPostLanguage;
+    }
+  | {
+      status: "LIKE_ONLY";
+      reason: string;
+      detectedLang: DetectedPostLanguage;
+    }
+  | {
+      status: "SKIP";
+      reason: string;
+      detectedLang: DetectedPostLanguage;
+    };
+
 export interface TestLlmConnectionInput {
   configId?: number;
   role?: "primary" | "fallback";
@@ -723,6 +751,241 @@ export async function generateComment(
       activeRow.fallbackAction,
       `LLM utama gagal (${primaryMsg}). Menjalankan aksi fallback: ${activeRow.fallbackAction}.`
     );
+  }
+}
+
+export function cleanGeneratedReply(raw: string): string {
+  let cleaned = cleanGeneratedComment(raw);
+  cleaned = cleaned
+    .replace(/^(?:balasan|reply|jawaban)\s*:\s*/i, "")
+    .replace(/\s*#[\p{L}\p{N}_]+/gu, "")
+    .replace(/!{2,}/g, "!")
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+
+  if (cleaned.length > 220) {
+    cleaned = `${cleaned.slice(0, 217).trim()}...`;
+  }
+
+  return cleaned;
+}
+
+export function buildCommentReplyPrompts(params: {
+  postCaption: string;
+  commentAuthor: string;
+  commentText: string;
+  recentReplies: ReadonlyArray<string>;
+  detectedLang: DetectedPostLanguage;
+}): { systemPrompt: string; userPrompt: string } {
+  const languageDirective =
+    params.detectedLang === "en"
+      ? "LANGUAGE LOCK: ENGLISH ONLY. Reply strictly in casual everyday English matching the commenter. Do NOT write Indonesian."
+      : params.detectedLang === "id"
+        ? "KUNCI BAHASA: BAHASA INDONESIA SAJA. Balas dengan bahasa Indonesia santai sehari-hari yang natural sesuai gaya pengomentar."
+        : "LANGUAGE LOCK: Detect the exact language used in the commenter's comment and reply strictly in that same language. Do NOT default to Indonesian if the commenter wrote in English or another language.";
+
+  const systemPrompt = [
+    "Kamu adalah pemilik postingan Facebook pribadi yang membalas komentar teman dengan santai, akrab, dan natural lewat HP.",
+    "ATURAN KETAT BALASAN:",
+    "- Tulis TEPAT 1 balasan pendek yang natural: 4–14 kata saja (1 kalimat singkat).",
+    '- DILARANG KERAS gaya Customer Service / bot / AI seperti: "Terima kasih atas komentarnya", "Halo kak", "Makasih sudah mampir", "Tentu saja", "Semoga membantu", "Thank you for your comment", atau sapaan formal.',
+    "- DILARANG tanda seru berlebihan (hindari tanda seru, maksimal 1 jika sangat wajar), DILARANG hashtag (#), DILARANG tanda kutip pembuka/penutup, dan DILARANG awalan seperti 'Balasan:' atau 'Reply:'.",
+    "- Balas langsung nyambung dengan isi komentar pengomentar dan konteks postingan; jangan mengulang pola atau kosakata dari daftar balasan terbaru sebelumnya.",
+    `- ${languageDirective}`,
+    "- Kembalikan HANYA teks balasan murni tanpa penjelasan tambahan.",
+  ].join("\n");
+
+  const recentSlice = params.recentReplies
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+
+  const recentBlock =
+    recentSlice.length > 0
+      ? recentSlice.map((r, i) => `${i + 1}. ${r}`).join("\n")
+      : "(Belum ada balasan terbaru)";
+
+  const footerLock =
+    params.detectedLang === "en"
+      ? "TARGET LANGUAGE: ENGLISH ONLY (4-14 words, casual human reply, no quotes, no hashtags)."
+      : params.detectedLang === "id"
+        ? "TARGET BAHASA: BAHASA INDONESIA SAJA (4-14 kata, santai natural seperti teman, tanpa kutip, tanpa hashtag)."
+        : "TARGET LANGUAGE: MATCH COMMENTER'S EXACT LANGUAGE (4-14 words, casual human reply, no quotes, no hashtags).";
+
+  const userPrompt = [
+    "1) Caption Postingan:",
+    `"""`,
+    params.postCaption || "(Postingan foto/status tanpa teks caption)",
+    `"""`,
+    "",
+    `2) Komentar Target (dari ${params.commentAuthor || "Teman"}):`,
+    `"""`,
+    params.commentText,
+    `"""`,
+    "",
+    "3) Balasan Terbaru Sebelumnya (maks 5 — HINDARI pengulangan gaya/frasa yang sama):",
+    recentBlock,
+    "",
+    footerLock,
+  ].join("\n");
+
+  return { systemPrompt, userPrompt };
+}
+
+/**
+ * Generates a short, natural reply (4–14 words) to a specific commenter on our post.
+ * Detects target language strictly from the commenter's commentText, sends 3-layer context,
+ * and supports the same fallback provider / fallback action chain as generateComment.
+ */
+export async function generateCommentReply(
+  input: GenerateCommentReplyInput
+): Promise<GenerateCommentReplyResult> {
+  const cleanedComment = cleanPostTextForLlm(input.commentText || "");
+  if (!cleanedComment) {
+    return {
+      status: "LIKE_ONLY",
+      reason: "Komentar pengomentar kosong setelah dibersihkan.",
+      detectedLang: "auto",
+    };
+  }
+
+  // Strictly detect language from commenter's commentText, NOT from postCaption
+  const detectedLang = detectPostLanguage(cleanedComment);
+  const cleanedCaption = cleanPostTextForLlm(input.postCaption || "").slice(
+    0,
+    500
+  );
+  const cleanAuthor =
+    (input.commentAuthor || "").replace(/\s+/g, " ").trim().slice(0, 80) ||
+    "Teman";
+  const recentReplies = (input.recentReplies ?? [])
+    .map((item) => item.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 5);
+
+  const db = getDb();
+  const activeRow = db
+    .select()
+    .from(llmConfigs)
+    .where(eq(llmConfigs.isActive, true))
+    .limit(1)
+    .get();
+
+  if (!activeRow) {
+    return {
+      status: "LIKE_ONLY",
+      reason: "Belum ada konfigurasi LLM utama (isActive = true) di database.",
+      detectedLang,
+    };
+  }
+
+  const { systemPrompt, userPrompt } = buildCommentReplyPrompts({
+    postCaption: cleanedCaption,
+    commentAuthor: cleanAuthor,
+    commentText: cleanedComment,
+    recentReplies,
+    detectedLang,
+  });
+
+  const callOpts = {
+    maxTokens: 120,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  };
+
+  try {
+    const runtimePrimary: RuntimeLlmConfig = {
+      ...hydrateConfigFromRow(activeRow),
+      systemPrompt,
+    };
+    const rawReply = await invokeProviderRaw(
+      runtimePrimary,
+      userPrompt,
+      callOpts
+    );
+    const replyText = cleanGeneratedReply(rawReply);
+    if (!replyText) {
+      throw new Error("Respons LLM balasan komentar kosong setelah dibersihkan.");
+    }
+    return {
+      status: "REPLY",
+      replyText,
+      provider: activeRow.provider,
+      model: activeRow.model,
+      usedFallback: false,
+      detectedLang,
+    };
+  } catch (primaryErr) {
+    const primaryMsg =
+      primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+
+    if (activeRow.fallbackAction === "use_fallback_provider") {
+      const fallbackRow = db
+        .select()
+        .from(llmConfigs)
+        .where(eq(llmConfigs.isFallback, true))
+        .limit(1)
+        .get();
+
+      if (!fallbackRow || fallbackRow.id === activeRow.id) {
+        return {
+          status: "LIKE_ONLY",
+          reason: `LLM utama gagal (${primaryMsg}) dan provider fallback belum dikonfigurasi. Beralih ke Like saja.`,
+          detectedLang,
+        };
+      }
+
+      try {
+        const runtimeFallback: RuntimeLlmConfig = {
+          ...hydrateConfigFromRow(fallbackRow),
+          systemPrompt,
+        };
+        const rawFallbackReply = await invokeProviderRaw(
+          runtimeFallback,
+          userPrompt,
+          callOpts
+        );
+        const replyText = cleanGeneratedReply(rawFallbackReply);
+        if (!replyText) {
+          throw new Error(
+            "Respons LLM fallback balasan komentar kosong setelah dibersihkan."
+          );
+        }
+        return {
+          status: "REPLY",
+          replyText,
+          provider: fallbackRow.provider,
+          model: fallbackRow.model,
+          usedFallback: true,
+          warning: `Provider utama gagal (${primaryMsg}); berhasil menggunakan fallback ${fallbackRow.provider}/${fallbackRow.model}.`,
+          detectedLang,
+        };
+      } catch (fallbackErr) {
+        const fbMsg =
+          fallbackErr instanceof Error
+            ? fallbackErr.message
+            : String(fallbackErr);
+        return {
+          status: "LIKE_ONLY",
+          reason: `LLM utama gagal (${primaryMsg}) dan fallback juga gagal (${fbMsg}). Beralih ke Like saja.`,
+          detectedLang,
+        };
+      }
+    }
+
+    if (activeRow.fallbackAction === "skip") {
+      return {
+        status: "SKIP",
+        reason: `LLM utama gagal (${primaryMsg}). Menjalankan aksi fallback: skip.`,
+        detectedLang,
+      };
+    }
+
+    return {
+      status: "LIKE_ONLY",
+      reason: `LLM utama gagal (${primaryMsg}). Menjalankan aksi fallback: like_only.`,
+      detectedLang,
+    };
   }
 }
 
